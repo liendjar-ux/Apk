@@ -13,6 +13,7 @@
     <string name="status_synthesizing">Merender audio…</string>
     <string name="status_error">Mesin TTS tidak tersedia</string>
     <string name="status_server_mode">Mode server aktif</string>
+    <string name="status_ai_mode">Mode AI ekspresif siap</string>
 
     <string name="script_label">Naskah Teks</string>
     <string name="script_placeholder">Ketik atau tempel teks yang ingin diubah menjadi suara…</string>
@@ -42,7 +43,7 @@
 
     <string name="history_title">Riwayat Audio</string>
     <string name="history_empty_title">Belum ada rekaman TTS</string>
-    <string name="history_empty_subtitle">Tekan Simpan WAV di tab Studio untuk menyimpan hasil suara lokal maupun dari server.</string>
+    <string name="history_empty_subtitle">Tekan Putar atau Simpan di tab Studio untuk menyimpan hasil suara AI Ekspresif, Lokal, maupun Server.</string>
 
     <string name="server_title">Server &amp; Perangkat</string>
     <string name="server_card_title">Koneksi Server VoiceStudio</string>

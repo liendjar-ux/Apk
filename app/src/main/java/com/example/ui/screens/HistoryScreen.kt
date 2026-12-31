@@ -201,12 +201,26 @@ private fun ClipHistoryCard(
     onLoadScript: () -> Unit,
     onDelete: () -> Unit
 ) {
+    val isGeminiAi = clip.engineType == "GEMINI_AI"
     val isLocal = clip.engineType == "LOCAL"
-    val badgeColor = if (isLocal) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary
-    val badgeContainer = if (isLocal) {
-        MaterialTheme.colorScheme.secondaryContainer
-    } else {
-        MaterialTheme.colorScheme.primaryContainer
+    val isClone = clip.engineType == "CLONE"
+    val badgeColor = when {
+        isGeminiAi -> MaterialTheme.colorScheme.primary
+        isLocal -> MaterialTheme.colorScheme.secondary
+        isClone -> MaterialTheme.colorScheme.tertiary
+        else -> MaterialTheme.colorScheme.onSurface
+    }
+    val badgeContainer = when {
+        isGeminiAi -> MaterialTheme.colorScheme.primaryContainer
+        isLocal -> MaterialTheme.colorScheme.secondaryContainer
+        isClone -> MaterialTheme.colorScheme.surfaceContainerHigh
+        else -> MaterialTheme.colorScheme.surfaceContainerHigh
+    }
+    val badgeLabel = when {
+        isGeminiAi -> "AI EKSPRESIF"
+        isLocal -> "LOKAL WAV"
+        isClone -> "VOICE CLONE"
+        else -> "SERVER API"
     }
 
     Surface(
@@ -235,7 +249,7 @@ private fun ClipHistoryCard(
                     color = badgeContainer
                 ) {
                     Text(
-                        text = if (isLocal) "LOKAL WAV" else "SERVER API",
+                        text = badgeLabel,
                         style = MonoBadgeStyle,
                         color = badgeColor,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)

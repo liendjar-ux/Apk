@@ -83,6 +83,7 @@ fun ServerScreen(
 
     var baseUrl by remember(initialConfig.baseUrl) { mutableStateOf(initialConfig.baseUrl) }
     var endpointPath by remember(initialConfig.endpointPath) { mutableStateOf(initialConfig.endpointPath) }
+    var cloneEndpointPath by remember(initialConfig.cloneEndpointPath) { mutableStateOf(initialConfig.cloneEndpointPath) }
     var modelName by remember(initialConfig.modelName) { mutableStateOf(initialConfig.modelName) }
     var voiceName by remember(initialConfig.voiceName) { mutableStateOf(initialConfig.voiceName) }
     var apiKey by remember(initialConfig.apiKey) { mutableStateOf(initialConfig.apiKey) }
@@ -94,12 +95,16 @@ fun ServerScreen(
     val draftConfig = ServerConfig(
         baseUrl = baseUrl,
         endpointPath = endpointPath,
+        cloneEndpointPath = cloneEndpointPath,
         modelName = modelName,
         voiceName = voiceName,
         apiKey = apiKey,
         responseFormat = responseFormat,
         payloadFormat = payloadFormat,
         referenceAudioUrl = referenceAudioUrl,
+        refSamplePath = initialConfig.refSamplePath,
+        refSampleName = initialConfig.refSampleName,
+        refSampleText = initialConfig.refSampleText,
         cachedServerVoices = initialConfig.cachedServerVoices
     )
 
@@ -245,8 +250,18 @@ fun ServerScreen(
                     OutlinedTextField(
                         value = endpointPath,
                         onValueChange = { endpointPath = it },
-                        label = { Text("Endpoint Path") },
+                        label = { Text("Endpoint TTS") },
                         placeholder = { Text("/v1/audio/speech") },
+                        singleLine = true,
+                        shape = MaterialTheme.shapes.medium,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    OutlinedTextField(
+                        value = cloneEndpointPath,
+                        onValueChange = { cloneEndpointPath = it },
+                        label = { Text("Endpoint Voice Cloning (Multipart)") },
+                        placeholder = { Text("/api/tts/clone") },
                         singleLine = true,
                         shape = MaterialTheme.shapes.medium,
                         modifier = Modifier.fillMaxWidth()

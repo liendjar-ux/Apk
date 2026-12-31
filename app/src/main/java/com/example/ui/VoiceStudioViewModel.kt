@@ -1,14 +1,22 @@
 package com.example.ui
 
 import android.app.Application
+import android.net.Uri
 import android.os.Build
+import android.provider.OpenableColumns
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.ai.GeminiExpressionPreset
+import com.example.ai.GeminiTtsResult
+import com.example.ai.GeminiTtsService
+import com.example.ai.GeminiVoiceOption
 import com.example.audio.AudioPlayerManager
 import com.example.audio.LocalTtsInitState
 import com.example.audio.LocalTtsManager
 import com.example.audio.LocalVoiceOption
 import com.example.audio.PlaybackState
+import com.example.audio.RecordingState
+import com.example.audio.VoiceSampleRecorder
 import com.example.data.ConnectionTestResult
 import com.example.data.RemoteTtsResult
 import com.example.data.ServerConfig
@@ -18,6 +26,7 @@ import com.example.data.TtsClipEntity
 import com.example.data.TtsRepository
 import com.example.data.VoiceStudioDatabase
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -31,7 +40,9 @@ import kotlinx.coroutines.launch
 import java.io.File
 
 enum class TtsEngineMode {
+    AI,
     LOCAL,
+    CLONE,
     SERVER
 }
 
@@ -47,6 +58,20 @@ enum class SynthesisPhase {
     SYNTHESIZING
 }
 
+enum class VoiceCharacterPreset(
+    val label: String,
+    val rate: Float,
+    val pitch: Float
+) {
+    NORMAL("Normal", 1.00f, 1.00f),
+    CERIA("Ceria", 1.12f, 1.18f),
+    BERWIBAWA("Berwibawa", 0.90f, 0.78f),
+    SANTAI("Santai", 0.88f, 0.94f),
+    BERITA("Berita", 1.08f, 0.98f),
+    TINGGI("Imut / Tinggi", 1.10f, 1.38f),
+    DRAMATIS("Dramatis", 0.80f, 0.84f)
+}
+
 data class DeviceDiagnostics(
     val primaryAbi: String,
     val supportedAbis: List<String>,
@@ -58,11 +83,18 @@ data class DeviceDiagnostics(
 
 data class StudioUiState(
     val currentDestination: StudioDestination = StudioDestination.STUDIO,
-    val engineMode: TtsEngineMode = TtsEngineMode.LOCAL,
+    val engineMode: TtsEngineMode = TtsEngineMode.AI,
     val scriptText: String = "",
     val speechRate: Float = 1.0f,
     val pitch: Float = 1.0f,
+    val selectedPreset: VoiceCharacterPreset = VoiceCharacterPreset.NORMAL,
+    val dynamicIntonation: Boolean = true,
     val selectedVoice: LocalVoiceOption? = null,
+    val geminiVoiceId: String = "Kore",
+    val geminiLanguageCode: String = "id-ID",
+    val selectedExpression: GeminiExpressionPreset = GeminiExpressionPreset.NATURAL,
+    val styleInstruction: String = "",
+    val showGeminiVoicePicker: Boolean = false,
     val synthesisPhase: SynthesisPhase = SynthesisPhase.IDLE,
     val serverConfig: ServerConfig = ServerConfig(),
     val isTestingConnection: Boolean = false,
@@ -78,6 +110,9 @@ class VoiceStudioViewModel(application: Application) : AndroidViewModel(applicat
     private val repository = TtsRepository(application, database.ttsClipDao())
     private val serverConfigStore = ServerConfigStore(application)
     private val audioPlayer = AudioPlayerManager(viewModelScope)
+    private val sampleRecorder = VoiceSampleRecorder(application, viewModelScope)
+    private val geminiTtsService = GeminiTtsService()
+    private var activeGeminiJob: Job? = null
 
     private var pendingWavMeta: PendingWavMeta? = null
 
@@ -115,6 +150,7 @@ class VoiceStudioViewModel(application: Application) : AndroidViewModel(applicat
     val ttsInitState: StateFlow<LocalTtsInitState> = localTts.initState
     val availableVoices: StateFlow<List<LocalVoiceOption>> = localTts.availableVoices
     val playbackState: StateFlow<PlaybackState> = audioPlayer.playbackState
+    val recordingState: StateFlow<RecordingState> = sampleRecorder.state
 
     val clips: StateFlow<List<TtsClipEntity>> = repository.allClips
         .stateIn(
@@ -168,8 +204,69 @@ class VoiceStudioViewModel(application: Application) : AndroidViewModel(applicat
         _uiState.update { it.copy(pitch = value.coerceIn(0.5f, 1.8f)) }
     }
 
+    fun applyVoicePreset(preset: VoiceCharacterPreset) {
+        _uiState.update {
+            it.copy(
+                selectedPreset = preset,
+                speechRate = preset.rate,
+                pitch = preset.pitch
+            )
+        }
+    }
+
+    fun setDynamicIntonation(enabled: Boolean) {
+        _uiState.update { it.copy(dynamicIntonation = enabled) }
+    }
+
     fun resetAudioParameters() {
-        _uiState.update { it.copy(speechRate = 1.0f, pitch = 1.0f) }
+        _uiState.update {
+            it.copy(
+                selectedPreset = VoiceCharacterPreset.NORMAL,
+                speechRate = 1.0f,
+                pitch = 1.0f,
+                dynamicIntonation = true,
+                selectedExpression = GeminiExpressionPreset.NATURAL,
+                styleInstruction = ""
+            )
+        }
+    }
+
+    fun setGeminiVoicePickerVisible(visible: Boolean) {
+        _uiState.update { it.copy(showGeminiVoicePicker = visible) }
+    }
+
+    fun selectGeminiVoice(voice: GeminiVoiceOption) {
+        _uiState.update { it.copy(geminiVoiceId = voice.id, showGeminiVoicePicker = false) }
+        emitMessage("Karakter AI dipilih: ${voice.label} (${voice.characterDesc}).")
+    }
+
+    fun setGeminiLanguageCode(languageCode: String) {
+        _uiState.update { it.copy(geminiLanguageCode = languageCode) }
+    }
+
+    fun applyExpressionPreset(preset: GeminiExpressionPreset) {
+        _uiState.update {
+            it.copy(
+                selectedExpression = preset,
+                styleInstruction = preset.stylePrompt
+            )
+        }
+    }
+
+    fun updateStyleInstruction(value: String) {
+        _uiState.update { it.copy(styleInstruction = value) }
+    }
+
+    fun appendExpressionTag(cue: String) {
+        _uiState.update { state ->
+            val current = state.scriptText
+            val updated = when {
+                current.isBlank() -> "$cue "
+                current.endsWith(" ") || current.endsWith("\n") -> "$current$cue "
+                else -> "$current $cue "
+            }
+            state.copy(scriptText = updated)
+        }
     }
 
     fun setVoicePickerVisible(visible: Boolean) {
@@ -241,7 +338,9 @@ class VoiceStudioViewModel(application: Application) : AndroidViewModel(applicat
         }
 
         when (state.engineMode) {
+            TtsEngineMode.AI -> synthesizeViaGemini(text, state, autoPlay = true)
             TtsEngineMode.LOCAL -> speakLocally(text, state)
+            TtsEngineMode.CLONE -> synthesizeVoiceClone(text, state, autoPlay = true)
             TtsEngineMode.SERVER -> synthesizeViaServer(text, state, autoPlay = true)
         }
     }
@@ -259,8 +358,209 @@ class VoiceStudioViewModel(application: Application) : AndroidViewModel(applicat
         stopAllAudio()
 
         when (state.engineMode) {
+            TtsEngineMode.AI -> synthesizeViaGemini(text, state, autoPlay = false)
             TtsEngineMode.LOCAL -> saveLocalWav(text, state)
+            TtsEngineMode.CLONE -> synthesizeVoiceClone(text, state, autoPlay = false)
             TtsEngineMode.SERVER -> synthesizeViaServer(text, state, autoPlay = false)
+        }
+    }
+
+    private fun synthesizeViaGemini(text: String, state: StudioUiState, autoPlay: Boolean) {
+        activeGeminiJob?.cancel()
+        _uiState.update { it.copy(synthesisPhase = SynthesisPhase.SYNTHESIZING) }
+
+        activeGeminiJob = viewModelScope.launch {
+            val result = geminiTtsService.synthesize(
+                scriptText = text,
+                voiceName = state.geminiVoiceId,
+                languageCode = state.geminiLanguageCode,
+                styleInstruction = state.styleInstruction,
+                createOutputFile = repository::createOutputFile
+            )
+            when (result) {
+                is GeminiTtsResult.Success -> {
+                    val exprSuffix = if (state.selectedExpression != GeminiExpressionPreset.NATURAL) {
+                        " • ${state.selectedExpression.label}"
+                    } else if (state.styleInstruction.isNotBlank()) {
+                        " • Kustom"
+                    } else {
+                        ""
+                    }
+                    val clip = TtsClipEntity(
+                        text = text,
+                        filePath = result.file.absolutePath,
+                        fileName = result.file.name,
+                        engineType = "GEMINI_AI",
+                        voiceLabel = "${state.geminiVoiceId}$exprSuffix (${state.geminiLanguageCode})",
+                        speechRate = 1.0f,
+                        pitch = 1.0f,
+                        mimeType = result.mimeType,
+                        fileSizeBytes = result.sizeBytes
+                    )
+                    repository.insertClip(clip)
+                    refreshDiskUsage()
+                    _uiState.update { it.copy(synthesisPhase = SynthesisPhase.IDLE) }
+
+                    if (autoPlay) {
+                        audioPlayer.playFile(result.file) { err -> emitMessage(err) }
+                    } else {
+                        emitMessage("Audio AI tersimpan di Riwayat (${formatBytes(result.sizeBytes)}).")
+                    }
+                }
+                is GeminiTtsResult.Error -> {
+                    _uiState.update { it.copy(synthesisPhase = SynthesisPhase.IDLE) }
+                    emitMessage(result.message)
+                }
+            }
+        }
+    }
+
+    fun toggleSampleRecording() {
+        if (sampleRecorder.state.value.isRecording) {
+            val file = sampleRecorder.stopRecording()
+            if (file != null) {
+                replaceSavedSample(file, "Rekaman ${file.nameWithoutExtension.takeLast(6)}.m4a")
+                emitMessage("Sampel suara tersimpan (${formatBytes(file.length())}).")
+            } else {
+                emitMessage("Rekaman terlalu pendek atau gagal disimpan.")
+            }
+        } else {
+            stopAllAudio()
+            sampleRecorder.startRecording { err -> emitMessage(err) }
+        }
+    }
+
+    fun importVoiceSample(uri: Uri) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val context = getApplication<Application>()
+            val displayName = runCatching {
+                context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+                    ?.use { cursor ->
+                        if (cursor.moveToFirst()) cursor.getString(0) else null
+                    }
+            }.getOrNull().orEmpty().ifBlank { "sample_audio.wav" }
+
+            val ext = displayName.substringAfterLast('.', "wav").lowercase()
+                .takeIf { it in listOf("wav", "mp3", "m4a", "ogg", "flac") } ?: "wav"
+
+            val dest = File(sampleRecorder.samplesDir, "import_${System.currentTimeMillis()}.$ext")
+            val ok = runCatching {
+                context.contentResolver.openInputStream(uri)?.use { input ->
+                    dest.outputStream().use { output -> input.copyTo(output) }
+                } ?: error("Tidak bisa membaca file.")
+            }.isSuccess
+
+            if (ok && dest.exists() && dest.length() > 0L) {
+                replaceSavedSample(dest, displayName)
+                emitMessage("Sampel \"$displayName\" siap dipakai (${formatBytes(dest.length())}).")
+            } else {
+                dest.delete()
+                emitMessage("Gagal mengimpor file audio.")
+            }
+        }
+    }
+
+    private fun replaceSavedSample(newFile: File, displayName: String) {
+        val oldPath = _uiState.value.serverConfig.refSamplePath
+        if (oldPath.isNotBlank() && oldPath != newFile.absolutePath) {
+            runCatching { File(oldPath).delete() }
+        }
+        val updated = _uiState.value.serverConfig.copy(
+            refSamplePath = newFile.absolutePath,
+            refSampleName = displayName
+        )
+        serverConfigStore.save(updated)
+        _uiState.update { it.copy(serverConfig = updated) }
+    }
+
+    fun updateSampleTranscript(transcript: String) {
+        val updated = _uiState.value.serverConfig.copy(refSampleText = transcript)
+        serverConfigStore.save(updated)
+        _uiState.update { it.copy(serverConfig = updated) }
+    }
+
+    fun previewSavedSample() {
+        val path = _uiState.value.serverConfig.refSamplePath
+        if (path.isBlank()) {
+            emitMessage("Belum ada sampel suara.")
+            return
+        }
+        val file = File(path)
+        if (!file.exists()) {
+            emitMessage("File sampel tidak ditemukan.")
+            return
+        }
+        localTts.stop()
+        _uiState.update { it.copy(synthesisPhase = SynthesisPhase.IDLE) }
+        audioPlayer.togglePlay(file) { err -> emitMessage(err) }
+    }
+
+    fun clearSavedSample() {
+        val oldPath = _uiState.value.serverConfig.refSamplePath
+        if (oldPath.isNotBlank()) {
+            if (playbackState.value.activeFilePath == oldPath) {
+                audioPlayer.stop()
+            }
+            runCatching { File(oldPath).delete() }
+        }
+        val updated = _uiState.value.serverConfig.copy(
+            refSamplePath = "",
+            refSampleName = ""
+        )
+        serverConfigStore.save(updated)
+        _uiState.update { it.copy(serverConfig = updated) }
+        emitMessage("Sampel suara dihapus.")
+    }
+
+    private fun synthesizeVoiceClone(text: String, state: StudioUiState, autoPlay: Boolean) {
+        if (!state.serverConfig.isConfigured) {
+            emitMessage("Atur Base URL server Voice Cloning di tab Server dulu.")
+            _uiState.update { it.copy(currentDestination = StudioDestination.SERVER) }
+            return
+        }
+        val sampleFile = File(state.serverConfig.refSamplePath)
+        if (state.serverConfig.refSamplePath.isBlank() || !sampleFile.exists()) {
+            emitMessage("Rekam atau pilih file sampel suara terlebih dahulu.")
+            return
+        }
+
+        _uiState.update { it.copy(synthesisPhase = SynthesisPhase.SYNTHESIZING) }
+        viewModelScope.launch {
+            when (val result = repository.synthesizeVoiceClone(
+                config = state.serverConfig,
+                text = text,
+                sampleFile = sampleFile,
+                sampleTranscript = state.serverConfig.refSampleText,
+                speed = state.speechRate,
+                pitch = state.pitch
+            )) {
+                is RemoteTtsResult.Success -> {
+                    val clip = TtsClipEntity(
+                        text = text,
+                        filePath = result.file.absolutePath,
+                        fileName = result.file.name,
+                        engineType = "CLONE",
+                        voiceLabel = "Clone • ${state.serverConfig.refSampleName.ifBlank { "sampel" }}",
+                        speechRate = state.speechRate,
+                        pitch = state.pitch,
+                        mimeType = result.mimeType,
+                        fileSizeBytes = result.sizeBytes
+                    )
+                    repository.insertClip(clip)
+                    refreshDiskUsage()
+                    _uiState.update { it.copy(synthesisPhase = SynthesisPhase.IDLE) }
+
+                    if (autoPlay) {
+                        audioPlayer.playFile(result.file) { err -> emitMessage(err) }
+                    } else {
+                        emitMessage("Audio clone tersimpan (${formatBytes(result.sizeBytes)}).")
+                    }
+                }
+                is RemoteTtsResult.Error -> {
+                    _uiState.update { it.copy(synthesisPhase = SynthesisPhase.IDLE) }
+                    emitMessage(result.message)
+                }
+            }
         }
     }
 
@@ -273,7 +573,8 @@ class VoiceStudioViewModel(application: Application) : AndroidViewModel(applicat
             text = text,
             voiceOption = state.selectedVoice,
             speechRate = state.speechRate,
-            pitch = state.pitch
+            pitch = state.pitch,
+            dynamicIntonation = state.dynamicIntonation
         )
         if (started) {
             _uiState.update { it.copy(synthesisPhase = SynthesisPhase.SPEAKING) }
@@ -442,6 +743,8 @@ class VoiceStudioViewModel(application: Application) : AndroidViewModel(applicat
     }
 
     fun stopAllAudio() {
+        activeGeminiJob?.cancel()
+        activeGeminiJob = null
         localTts.stop()
         audioPlayer.stop()
         pendingWavMeta = null

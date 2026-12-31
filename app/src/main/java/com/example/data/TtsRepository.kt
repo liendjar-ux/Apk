@@ -5,8 +5,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.asRequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
 import java.io.File
@@ -156,6 +158,107 @@ class TtsRepository(
             RemoteTtsResult.Error("Gagal terhubung ke server: ${e.localizedMessage ?: "cek URL & jaringan"}")
         } catch (e: IllegalArgumentException) {
             RemoteTtsResult.Error("Format URL server tidak valid.")
+        }
+    }
+
+    suspend fun synthesizeVoiceClone(
+        config: ServerConfig,
+        text: String,
+        sampleFile: File,
+        sampleTranscript: String,
+        speed: Float,
+        pitch: Float
+    ): RemoteTtsResult = withContext(Dispatchers.IO) {
+        if (!config.isConfigured) {
+            return@withContext RemoteTtsResult.Error(
+                "URL server Voice Cloning belum diisi. Atur di tab Server terlebih dahulu."
+            )
+        }
+        if (!sampleFile.exists() || sampleFile.length() == 0L) {
+            return@withContext RemoteTtsResult.Error(
+                "Sampel suara belum ada. Rekam atau pilih file audio terlebih dahulu."
+            )
+        }
+
+        val sampleMime = when (sampleFile.extension.lowercase()) {
+            "wav" -> "audio/wav"
+            "mp3" -> "audio/mpeg"
+            "ogg" -> "audio/ogg"
+            "flac" -> "audio/flac"
+            "m4a" -> "audio/mp4"
+            else -> "application/octet-stream"
+        }
+
+        val multipart = MultipartBody.Builder()
+            .setType(MultipartBody.FORM)
+            .addFormDataPart("text", text)
+            .addFormDataPart("speed", speed.toString())
+            .addFormDataPart("pitch", pitch.toString())
+            .addFormDataPart("format", config.responseFormat.ifBlank { "wav" })
+            .addFormDataPart(
+                "ref_audio",
+                sampleFile.name,
+                sampleFile.asRequestBody(sampleMime.toMediaType())
+            )
+            .apply {
+                if (sampleTranscript.isNotBlank()) {
+                    addFormDataPart("ref_text", sampleTranscript.trim())
+                }
+            }
+            .build()
+
+        val requestBuilder = Request.Builder()
+            .url(config.fullCloneUrl)
+            .post(multipart)
+
+        if (config.apiKey.isNotBlank()) {
+            requestBuilder.addHeader("Authorization", "Bearer ${config.apiKey.trim()}")
+        }
+
+        try {
+            httpClient.newCall(requestBuilder.build()).execute().use { response ->
+                if (!response.isSuccessful) {
+                    val errText = response.body?.string()?.take(180).orEmpty()
+                    return@withContext RemoteTtsResult.Error(
+                        "Server clone menolak (HTTP ${response.code})${if (errText.isNotBlank()) ": $errText" else ""}"
+                    )
+                }
+
+                val responseBody = response.body
+                    ?: return@withContext RemoteTtsResult.Error("Respons audio clone kosong.")
+
+                val contentType = response.header("Content-Type").orEmpty().lowercase()
+                val extension = when {
+                    contentType.contains("mpeg") || contentType.contains("mp3") -> "mp3"
+                    contentType.contains("ogg") -> "ogg"
+                    contentType.contains("flac") -> "flac"
+                    else -> config.responseFormat.lowercase().ifBlank { "wav" }
+                }
+                val mimeType = when (extension) {
+                    "mp3" -> "audio/mpeg"
+                    "ogg" -> "audio/ogg"
+                    "flac" -> "audio/flac"
+                    else -> "audio/wav"
+                }
+
+                val outFile = createOutputFile(extension)
+                responseBody.byteStream().use { input ->
+                    outFile.outputStream().use { output ->
+                        input.copyTo(output)
+                    }
+                }
+
+                if (outFile.length() == 0L) {
+                    outFile.delete()
+                    return@withContext RemoteTtsResult.Error("File audio clone berukuran 0 byte.")
+                }
+
+                RemoteTtsResult.Success(outFile, mimeType, outFile.length())
+            }
+        } catch (e: IOException) {
+            RemoteTtsResult.Error("Gagal mengirim sampel clone: ${e.localizedMessage ?: "cek jaringan"}")
+        } catch (e: IllegalArgumentException) {
+            RemoteTtsResult.Error("Format URL endpoint clone tidak valid.")
         }
     }
 

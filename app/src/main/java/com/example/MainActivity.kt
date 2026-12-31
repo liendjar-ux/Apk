@@ -51,6 +51,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.ai.configureAppCheck
 import com.example.data.TtsClipEntity
 import com.example.ui.StudioDestination
 import com.example.ui.VoiceStudioViewModel
@@ -66,6 +67,7 @@ import java.io.File
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        configureAppCheck(this, intent)
         enableEdgeToEdge()
         setContent {
             VoiceStudioTheme {
@@ -120,6 +122,7 @@ fun VoiceStudioApp(
     val voices by viewModel.availableVoices.collectAsStateWithLifecycle()
     val clips by viewModel.clips.collectAsStateWithLifecycle()
     val playbackState by viewModel.playbackState.collectAsStateWithLifecycle()
+    val recordingState by viewModel.recordingState.collectAsStateWithLifecycle()
 
     var pendingExportClip by remember { mutableStateOf<TtsClipEntity?>(null) }
 
@@ -257,11 +260,15 @@ fun VoiceStudioApp(
                                 ttsInitState = ttsInitState,
                                 voices = voices,
                                 isPlayingSavedClip = playbackState.isPlaying,
+                                activePlaybackPath = playbackState.activeFilePath,
+                                recordingState = recordingState,
                                 diagnostics = viewModel.deviceDiagnostics,
                                 onEngineModeChange = viewModel::setEngineMode,
                                 onScriptChange = viewModel::updateScriptText,
                                 onRateChange = viewModel::updateSpeechRate,
                                 onPitchChange = viewModel::updatePitch,
+                                onSelectPreset = viewModel::applyVoicePreset,
+                                onDynamicIntonationChange = viewModel::setDynamicIntonation,
                                 onResetAudioParams = viewModel::resetAudioParameters,
                                 onOpenVoicePicker = { viewModel.setVoicePickerVisible(true) },
                                 onDismissVoicePicker = { viewModel.setVoicePickerVisible(false) },
@@ -270,6 +277,18 @@ fun VoiceStudioApp(
                                 onDismissServerVoicePicker = { viewModel.setServerVoicePickerVisible(false) },
                                 onSelectServerVoice = viewModel::selectServerVoice,
                                 onFetchServerVoices = { viewModel.fetchServerVoices() },
+                                onToggleRecordSample = viewModel::toggleSampleRecording,
+                                onImportVoiceSample = viewModel::importVoiceSample,
+                                onPreviewSavedSample = viewModel::previewSavedSample,
+                                onClearSavedSample = viewModel::clearSavedSample,
+                                onUpdateSampleTranscript = viewModel::updateSampleTranscript,
+                                onOpenGeminiVoicePicker = { viewModel.setGeminiVoicePickerVisible(true) },
+                                onDismissGeminiVoicePicker = { viewModel.setGeminiVoicePickerVisible(false) },
+                                onSelectGeminiVoice = viewModel::selectGeminiVoice,
+                                onSelectGeminiLanguage = viewModel::setGeminiLanguageCode,
+                                onSelectExpressionPreset = viewModel::applyExpressionPreset,
+                                onStyleInstructionChange = viewModel::updateStyleInstruction,
+                                onInsertExpressionTag = viewModel::appendExpressionTag,
                                 onRetryInit = viewModel::retryLocalTts,
                                 onSpeakOrStop = viewModel::speakOrStop,
                                 onSaveAudio = viewModel::saveAudioFile,

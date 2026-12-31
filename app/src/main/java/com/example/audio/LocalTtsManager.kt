@@ -37,6 +37,14 @@ class LocalTtsManager(
     private val appContext = context.applicationContext
     private var tts: TextToSpeech? = null
     private val pendingFiles = mutableMapOf<String, File>()
+    private var activeFinalUtteranceId: String? = null
+
+    private data class SpeechSegment(
+        val text: String,
+        val pitchMultiplier: Float,
+        val rateMultiplier: Float,
+        val pauseAfterMs: Long
+    )
 
     private val _initState = MutableStateFlow<LocalTtsInitState>(LocalTtsInitState.Initializing)
     val initState: StateFlow<LocalTtsInitState> = _initState.asStateFlow()
@@ -92,7 +100,7 @@ class LocalTtsManager(
         engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
             override fun onStart(utteranceId: String?) {
                 val id = utteranceId ?: return
-                if (!pendingFiles.containsKey(id)) {
+                if (!pendingFiles.containsKey(id) && !id.startsWith("pause_")) {
                     onUtteranceStarted(id)
                 }
             }
@@ -106,7 +114,8 @@ class LocalTtsManager(
                     } else {
                         onSynthesizeFinished(id, null, "File WAV kosong atau gagal ditulis.")
                     }
-                } else {
+                } else if (id == activeFinalUtteranceId) {
+                    activeFinalUtteranceId = null
                     onUtteranceFinished(id, true)
                 }
             }
@@ -119,6 +128,7 @@ class LocalTtsManager(
                     file.delete()
                     onSynthesizeFinished(id, null, "Gagal merender audio WAV di perangkat.")
                 } else {
+                    activeFinalUtteranceId = null
                     onUtteranceFinished(id, false)
                 }
             }
@@ -130,6 +140,7 @@ class LocalTtsManager(
                     file.delete()
                     onSynthesizeFinished(id, null, "Gagal merender WAV (kode $errorCode).")
                 } else {
+                    activeFinalUtteranceId = null
                     onUtteranceFinished(id, false)
                 }
             }
@@ -140,7 +151,8 @@ class LocalTtsManager(
                 if (file != null) {
                     file.delete()
                     onSynthesizeFinished(id, null, "Proses render dibatalkan.")
-                } else {
+                } else if (id == activeFinalUtteranceId || activeFinalUtteranceId == null) {
+                    activeFinalUtteranceId = null
                     onUtteranceFinished(id, false)
                 }
             }
@@ -153,7 +165,6 @@ class LocalTtsManager(
             .filter { it.locale != null }
             .map { voice ->
                 val locale = voice.locale
-                val langCode = locale.language.lowercase()
                 val shortName = voice.name
                     .substringAfterLast("#")
                     .replace("-", " ")
@@ -175,8 +186,8 @@ class LocalTtsManager(
             .sortedWith(
                 compareByDescending<LocalVoiceOption> { it.localeTag.startsWith("id", ignoreCase = true) }
                     .thenByDescending { it.localeTag.startsWith("en-US", ignoreCase = true) }
-                    .thenByDescending { it.isOffline }
                     .thenByDescending { it.quality }
+                    .thenByDescending { it.isOffline }
                     .thenBy { it.languageLabel }
                     .thenBy { it.displayName }
             )
@@ -187,18 +198,86 @@ class LocalTtsManager(
         text: String,
         voiceOption: LocalVoiceOption?,
         speechRate: Float,
-        pitch: Float
+        pitch: Float,
+        dynamicIntonation: Boolean = true
     ): Boolean {
         val engine = tts ?: return false
         if (_initState.value !is LocalTtsInitState.Ready) return false
 
-        applyVoiceAndParams(engine, voiceOption, speechRate, pitch)
-        val utteranceId = "speak_${UUID.randomUUID()}"
-        val params = Bundle().apply {
-            putString(TextToSpeech.Engine.KEY_PARAM_UTTERANCE_ID, utteranceId)
+        val segments = if (dynamicIntonation) {
+            buildExpressiveSegments(text)
+        } else {
+            listOf(SpeechSegment(text = text, pitchMultiplier = 1f, rateMultiplier = 1f, pauseAfterMs = 0L))
         }
-        val result = engine.speak(text, TextToSpeech.QUEUE_FLUSH, params, utteranceId)
-        return result == TextToSpeech.SUCCESS
+
+        if (segments.isEmpty()) return false
+
+        var queuedAny = false
+        val lastIndex = segments.lastIndex
+        val finalId = "speak_final_${UUID.randomUUID()}"
+        activeFinalUtteranceId = finalId
+
+        segments.forEachIndexed { index, seg ->
+            val segPitch = (pitch * seg.pitchMultiplier).coerceIn(0.5f, 2.0f)
+            val segRate = (speechRate * seg.rateMultiplier).coerceIn(0.4f, 2.5f)
+            applyVoiceAndParams(engine, voiceOption, segRate, segPitch)
+
+            val utteranceId = if (index == lastIndex) finalId else "speak_${index}_${UUID.randomUUID()}"
+            val params = Bundle().apply {
+                putString(TextToSpeech.Engine.KEY_PARAM_UTTERANCE_ID, utteranceId)
+            }
+            val queueMode = if (index == 0) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
+            val result = engine.speak(seg.text, queueMode, params, utteranceId)
+            if (result == TextToSpeech.SUCCESS) {
+                queuedAny = true
+            }
+            if (index < lastIndex && seg.pauseAfterMs > 0L) {
+                val pauseId = "pause_${index}_${UUID.randomUUID()}"
+                engine.playSilentUtterance(seg.pauseAfterMs, TextToSpeech.QUEUE_ADD, pauseId)
+            }
+        }
+
+        if (!queuedAny) {
+            activeFinalUtteranceId = null
+        }
+        return queuedAny
+    }
+
+    private fun buildExpressiveSegments(rawText: String): List<SpeechSegment> {
+        val normalized = rawText.replace(Regex("[ \t]+"), " ").trim()
+        if (normalized.isEmpty()) return emptyList()
+
+        // Split cleanly at sentence boundaries or newlines while keeping trailing punctuation
+        val rawParts = normalized
+            .split(Regex("(?<=[.!?;\n])\\s+"))
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+
+        val segments = mutableListOf<SpeechSegment>()
+        rawParts.forEachIndexed { idx, part ->
+            val trimmed = part.trim()
+            val lastChar = trimmed.lastOrNull()
+            val (pitchMult, rateMult, pauseMs) = when (lastChar) {
+                '?' -> Triple(1.07f, 0.96f, 360L)
+                '!' -> Triple(1.06f, 1.05f, 340L)
+                ';' -> Triple(0.98f, 0.97f, 260L)
+                '.' -> {
+                    // Subtle pitch variation across sequential sentences to break monotony
+                    val altPitch = if (idx % 2 == 0) 1.00f else 0.96f
+                    Triple(altPitch, 1.00f, 360L)
+                }
+                else -> Triple(1.00f, 1.00f, 220L)
+            }
+            segments.add(
+                SpeechSegment(
+                    text = trimmed,
+                    pitchMultiplier = pitchMult,
+                    rateMultiplier = rateMult,
+                    pauseAfterMs = pauseMs
+                )
+            )
+        }
+        return segments
     }
 
     fun synthesizeToWav(
@@ -239,6 +318,7 @@ class LocalTtsManager(
     }
 
     fun stop() {
+        activeFinalUtteranceId = null
         runCatching { tts?.stop() }
         pendingFiles.clear()
     }
@@ -249,6 +329,7 @@ class LocalTtsManager(
     }
 
     fun shutdown() {
+        activeFinalUtteranceId = null
         runCatching {
             tts?.stop()
             tts?.shutdown()

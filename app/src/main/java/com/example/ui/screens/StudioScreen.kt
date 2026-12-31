@@ -1,8 +1,16 @@
 package com.example.ui.screens
 
+import android.Manifest
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.speech.tts.TextToSpeech
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -33,15 +41,21 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AudioFile
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.material.icons.rounded.CloudQueue
 import androidx.compose.material.icons.rounded.ContentPaste
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.FiberManualRecord
+import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Memory
+import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.OfflineBolt
+import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.Refresh
@@ -68,6 +82,8 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -93,12 +109,16 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.R
+import com.example.ai.GeminiExpressionPreset
+import com.example.ai.GeminiVoiceOption
 import com.example.audio.LocalTtsInitState
 import com.example.audio.LocalVoiceOption
+import com.example.audio.RecordingState
 import com.example.ui.DeviceDiagnostics
 import com.example.ui.StudioUiState
 import com.example.ui.SynthesisPhase
 import com.example.ui.TtsEngineMode
+import com.example.ui.VoiceCharacterPreset
 import com.example.ui.components.WaveformVisualizer
 import com.example.ui.theme.MonoBadgeStyle
 import com.example.ui.theme.MonoMetricStyle
@@ -110,11 +130,15 @@ fun StudioScreen(
     ttsInitState: LocalTtsInitState,
     voices: List<LocalVoiceOption>,
     isPlayingSavedClip: Boolean,
+    activePlaybackPath: String?,
+    recordingState: RecordingState,
     diagnostics: DeviceDiagnostics,
     onEngineModeChange: (TtsEngineMode) -> Unit,
     onScriptChange: (String) -> Unit,
     onRateChange: (Float) -> Unit,
     onPitchChange: (Float) -> Unit,
+    onSelectPreset: (VoiceCharacterPreset) -> Unit,
+    onDynamicIntonationChange: (Boolean) -> Unit,
     onResetAudioParams: () -> Unit,
     onOpenVoicePicker: () -> Unit,
     onDismissVoicePicker: () -> Unit,
@@ -123,6 +147,18 @@ fun StudioScreen(
     onDismissServerVoicePicker: () -> Unit,
     onSelectServerVoice: (String) -> Unit,
     onFetchServerVoices: () -> Unit,
+    onToggleRecordSample: () -> Unit,
+    onImportVoiceSample: (Uri) -> Unit,
+    onPreviewSavedSample: () -> Unit,
+    onClearSavedSample: () -> Unit,
+    onUpdateSampleTranscript: (String) -> Unit,
+    onOpenGeminiVoicePicker: () -> Unit,
+    onDismissGeminiVoicePicker: () -> Unit,
+    onSelectGeminiVoice: (GeminiVoiceOption) -> Unit,
+    onSelectGeminiLanguage: (String) -> Unit,
+    onSelectExpressionPreset: (GeminiExpressionPreset) -> Unit,
+    onStyleInstructionChange: (String) -> Unit,
+    onInsertExpressionTag: (String) -> Unit,
     onRetryInit: () -> Unit,
     onSpeakOrStop: () -> Unit,
     onSaveAudio: () -> Unit,
@@ -333,10 +369,11 @@ fun StudioScreen(
                                 text = when (state.synthesisPhase) {
                                     SynthesisPhase.SPEAKING -> stringResource(R.string.status_speaking)
                                     SynthesisPhase.SYNTHESIZING -> stringResource(R.string.status_synthesizing)
-                                    SynthesisPhase.IDLE -> if (state.engineMode == TtsEngineMode.SERVER) {
-                                        stringResource(R.string.status_server_mode)
-                                    } else {
-                                        stringResource(R.string.status_ready)
+                                    SynthesisPhase.IDLE -> when (state.engineMode) {
+                                        TtsEngineMode.AI -> stringResource(R.string.status_ai_mode)
+                                        TtsEngineMode.SERVER -> stringResource(R.string.status_server_mode)
+                                        TtsEngineMode.CLONE -> "Mode voice cloning siap"
+                                        TtsEngineMode.LOCAL -> stringResource(R.string.status_ready)
                                     }
                                 },
                                 style = MaterialTheme.typography.labelMedium,
@@ -345,10 +382,10 @@ fun StudioScreen(
                         }
 
                         Text(
-                            text = if (state.engineMode == TtsEngineMode.LOCAL) {
-                                "WAV • PCM"
-                            } else {
-                                state.serverConfig.responseFormat.uppercase()
+                            text = when (state.engineMode) {
+                                TtsEngineMode.AI -> "WAV • 24KHZ"
+                                TtsEngineMode.LOCAL -> "WAV • PCM"
+                                else -> state.serverConfig.responseFormat.uppercase()
                             },
                             style = MonoBadgeStyle,
                             color = MaterialTheme.colorScheme.secondary
@@ -409,136 +446,247 @@ fun StudioScreen(
                         }
                     }
 
-                    // Voice Selector Row
-                    if (state.engineMode == TtsEngineMode.LOCAL) {
-                        Surface(
-                            shape = MaterialTheme.shapes.medium,
-                            color = MaterialTheme.colorScheme.surfaceContainer,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(MaterialTheme.shapes.medium)
-                                .clickable(onClick = onOpenVoicePicker)
-                                .testTag("voice_picker_button")
-                        ) {
-                            Row(
+                    // Voice Selector / AI Panel / Clone Panel Row
+                    when (state.engineMode) {
+                        TtsEngineMode.AI -> {
+                            GeminiTtsPanel(
+                                selectedVoiceId = state.geminiVoiceId,
+                                selectedLanguageCode = state.geminiLanguageCode,
+                                selectedExpression = state.selectedExpression,
+                                styleInstruction = state.styleInstruction,
+                                onOpenVoicePicker = onOpenGeminiVoicePicker,
+                                onSelectLanguage = onSelectGeminiLanguage,
+                                onSelectExpression = onSelectExpressionPreset,
+                                onStyleInstructionChange = onStyleInstructionChange,
+                                onInsertTag = onInsertExpressionTag
+                            )
+                        }
+
+                        TtsEngineMode.LOCAL -> {
+                            Surface(
+                                shape = MaterialTheme.shapes.medium,
+                                color = MaterialTheme.colorScheme.surfaceContainer,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 14.dp, vertical = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
+                                    .clip(MaterialTheme.shapes.medium)
+                                    .clickable(onClick = onOpenVoicePicker)
+                                    .testTag("voice_picker_button")
                             ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = stringResource(R.string.control_voice),
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                    Spacer(modifier = Modifier.height(2.dp))
-                                    Text(
-                                        text = state.selectedVoice?.let {
-                                            "${it.displayName} • ${it.languageLabel}"
-                                        } ?: stringResource(R.string.control_default_voice),
-                                        style = MaterialTheme.typography.titleSmall,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
                                 Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 14.dp, vertical = 12.dp),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
-                                    Text(
-                                        text = "${voices.size}",
-                                        style = MonoBadgeStyle,
-                                        color = MaterialTheme.colorScheme.secondary
-                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = stringResource(R.string.control_voice),
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        Spacer(modifier = Modifier.height(2.dp))
+                                        Text(
+                                            text = state.selectedVoice?.let {
+                                                "${it.displayName} • ${it.languageLabel}"
+                                            } ?: stringResource(R.string.control_default_voice),
+                                            style = MaterialTheme.typography.titleSmall,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Text(
+                                            text = "${voices.size}",
+                                            style = MonoBadgeStyle,
+                                            color = MaterialTheme.colorScheme.secondary
+                                        )
+                                        Icon(
+                                            imageVector = Icons.Rounded.ChevronRight,
+                                            contentDescription = stringResource(R.string.action_choose_voice),
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        TtsEngineMode.CLONE -> {
+                            VoiceClonePanel(
+                                serverConfigured = state.serverConfig.isConfigured,
+                                cloneEndpoint = state.serverConfig.cloneEndpointPath,
+                                samplePath = state.serverConfig.refSamplePath,
+                                sampleName = state.serverConfig.refSampleName,
+                                sampleTranscript = state.serverConfig.refSampleText,
+                                recordingState = recordingState,
+                                isPreviewPlaying = isPlayingSavedClip &&
+                                    activePlaybackPath == state.serverConfig.refSamplePath &&
+                                    state.serverConfig.refSamplePath.isNotBlank(),
+                                onToggleRecord = onToggleRecordSample,
+                                onImportAudio = onImportVoiceSample,
+                                onPreviewSample = onPreviewSavedSample,
+                                onClearSample = onClearSavedSample,
+                                onTranscriptChange = onUpdateSampleTranscript,
+                                onOpenServerSettings = onOpenServerSettings
+                            )
+                        }
+
+                        TtsEngineMode.SERVER -> {
+                            Surface(
+                                shape = MaterialTheme.shapes.medium,
+                                color = MaterialTheme.colorScheme.surfaceContainer,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(MaterialTheme.shapes.medium)
+                                    .clickable {
+                                        if (state.serverConfig.isConfigured) {
+                                            onOpenServerVoicePicker()
+                                        } else {
+                                            onOpenServerSettings()
+                                        }
+                                    }
+                                    .testTag("server_voice_summary_button")
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = stringResource(R.string.control_server_voice),
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        Spacer(modifier = Modifier.height(2.dp))
+                                        Text(
+                                            text = if (state.serverConfig.isConfigured) {
+                                                "${state.serverConfig.voiceName.ifBlank { "default" }} • ${state.serverConfig.modelName.ifBlank { "api" }}"
+                                            } else {
+                                                "Belum dikonfigurasi — ketuk untuk atur URL"
+                                            },
+                                            style = MaterialTheme.typography.titleSmall,
+                                            color = if (state.serverConfig.isConfigured) {
+                                                MaterialTheme.colorScheme.onSurface
+                                            } else {
+                                                MaterialTheme.colorScheme.primary
+                                            },
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
                                     Icon(
                                         imageVector = Icons.Rounded.ChevronRight,
-                                        contentDescription = stringResource(R.string.action_choose_voice),
+                                        contentDescription = "Pengaturan server",
                                         tint = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
                             }
                         }
-                    } else {
-                        Surface(
-                            shape = MaterialTheme.shapes.medium,
-                            color = MaterialTheme.colorScheme.surfaceContainer,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(MaterialTheme.shapes.medium)
-                                .clickable {
-                                    if (state.serverConfig.isConfigured) {
-                                        onOpenServerVoicePicker()
-                                    } else {
-                                        onOpenServerSettings()
-                                    }
-                                }
-                                .testTag("server_voice_summary_button")
-                        ) {
+                    }
+
+                    // Gaya Karakter presets & Intonasi Dinamis (Local mode)
+                    if (state.engineMode == TtsEngineMode.LOCAL) {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                text = "Gaya Karakter Suara",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 14.dp, vertical = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = stringResource(R.string.control_server_voice),
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                    Spacer(modifier = Modifier.height(2.dp))
-                                    Text(
-                                        text = if (state.serverConfig.isConfigured) {
-                                            "${state.serverConfig.voiceName.ifBlank { "default" }} • ${state.serverConfig.modelName.ifBlank { "api" }}"
-                                        } else {
-                                            "Belum dikonfigurasi — ketuk untuk atur URL"
+                                VoiceCharacterPreset.entries.forEach { preset ->
+                                    val selected = state.selectedPreset == preset &&
+                                        kotlin.math.abs(state.speechRate - preset.rate) < 0.02f &&
+                                        kotlin.math.abs(state.pitch - preset.pitch) < 0.02f
+                                    FilterChip(
+                                        selected = selected,
+                                        onClick = { onSelectPreset(preset) },
+                                        label = {
+                                            Text(
+                                                text = preset.label,
+                                                style = MaterialTheme.typography.labelMedium,
+                                                maxLines = 1
+                                            )
                                         },
-                                        style = MaterialTheme.typography.titleSmall,
-                                        color = if (state.serverConfig.isConfigured) {
-                                            MaterialTheme.colorScheme.onSurface
-                                        } else {
-                                            MaterialTheme.colorScheme.primary
-                                        },
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                            selectedLabelColor = MaterialTheme.colorScheme.primary
+                                        ),
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("preset_chip_${preset.name.lowercase()}")
                                     )
                                 }
-                                Icon(
-                                    imageVector = Icons.Rounded.ChevronRight,
-                                    contentDescription = "Pengaturan server",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Intonasi Dinamis",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = "Jeda napas & nada otomatis untuk kalimat tanya/seru",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Switch(
+                                checked = state.dynamicIntonation,
+                                onCheckedChange = onDynamicIntonationChange,
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = MaterialTheme.colorScheme.onSecondary,
+                                    checkedTrackColor = MaterialTheme.colorScheme.secondary
+                                ),
+                                modifier = Modifier.testTag("dynamic_intonation_switch")
+                            )
                         }
                     }
 
-                    // Speed Slider
-                    ParameterSliderRow(
-                        icon = Icons.Rounded.Speed,
-                        label = stringResource(R.string.control_speed),
-                        value = state.speechRate,
-                        valueText = String.format("%.2fx", state.speechRate),
-                        valueRange = 0.5f..2.0f,
-                        onValueChange = onRateChange,
-                        testTag = "speed_slider"
-                    )
+                    // Speed & Pitch sliders apply to Local / Clone / Server engines.
+                    if (state.engineMode != TtsEngineMode.AI) {
+                        ParameterSliderRow(
+                            icon = Icons.Rounded.Speed,
+                            label = stringResource(R.string.control_speed),
+                            value = state.speechRate,
+                            valueText = String.format("%.2fx", state.speechRate),
+                            valueRange = 0.5f..2.0f,
+                            onValueChange = onRateChange,
+                            testTag = "speed_slider"
+                        )
 
-                    // Pitch Slider
-                    ParameterSliderRow(
-                        icon = Icons.Rounded.GraphicEq,
-                        label = stringResource(R.string.control_pitch),
-                        value = state.pitch,
-                        valueText = String.format("%.2fx", state.pitch),
-                        valueRange = 0.5f..1.8f,
-                        onValueChange = onPitchChange,
-                        testTag = "pitch_slider"
-                    )
+                        ParameterSliderRow(
+                            icon = Icons.Rounded.GraphicEq,
+                            label = stringResource(R.string.control_pitch),
+                            value = state.pitch,
+                            valueText = String.format("%.2fx", state.pitch),
+                            valueRange = 0.5f..1.8f,
+                            onValueChange = onPitchChange,
+                            testTag = "pitch_slider"
+                        )
+                    }
                 }
             }
 
@@ -554,7 +702,7 @@ fun StudioScreen(
 
                 Button(
                     onClick = onSpeakOrStop,
-                    enabled = !isBusy || state.engineMode == TtsEngineMode.SERVER,
+                    enabled = !isBusy || state.engineMode == TtsEngineMode.SERVER || state.engineMode == TtsEngineMode.AI,
                     shape = RoundedCornerShape(16.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = if (isSpeaking) {
@@ -655,6 +803,21 @@ fun StudioScreen(
                     )
                 }
             }
+        }
+    }
+
+    if (state.showGeminiVoicePicker) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = onDismissGeminiVoicePicker,
+            sheetState = sheetState,
+            containerColor = MaterialTheme.colorScheme.surface,
+            contentColor = MaterialTheme.colorScheme.onSurface
+        ) {
+            GeminiVoicePickerSheetContent(
+                selectedVoiceId = state.geminiVoiceId,
+                onSelectVoice = onSelectGeminiVoice
+            )
         }
     }
 
@@ -775,61 +938,71 @@ private fun StudioHeroHeader(
                 }
 
                 // Engine readiness pill
-                if (engineMode == TtsEngineMode.LOCAL) {
-                    when (ttsInitState) {
-                        is LocalTtsInitState.Ready -> {
-                            StatusPill(
-                                label = "TTS LOKAL OK",
-                                color = MaterialTheme.colorScheme.secondary,
-                                icon = Icons.Rounded.CheckCircle
-                            )
-                        }
-                        is LocalTtsInitState.Initializing -> {
-                            StatusPill(
-                                label = "MEMUAT…",
-                                color = MaterialTheme.colorScheme.tertiary,
-                                icon = Icons.Rounded.Refresh
-                            )
-                        }
-                        is LocalTtsInitState.Error -> {
-                            Surface(
-                                shape = RoundedCornerShape(999.dp),
-                                color = MaterialTheme.colorScheme.errorContainer,
-                                modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .clip(RoundedCornerShape(999.dp))
-                                    .clickable(onClick = onRetryInit)
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                when (engineMode) {
+                    TtsEngineMode.AI -> {
+                        StatusPill(
+                            label = "GEMINI TTS",
+                            color = MaterialTheme.colorScheme.primary,
+                            icon = Icons.Rounded.AutoAwesome
+                        )
+                    }
+                    TtsEngineMode.LOCAL -> {
+                        when (ttsInitState) {
+                            is LocalTtsInitState.Ready -> {
+                                StatusPill(
+                                    label = "TTS LOKAL OK",
+                                    color = MaterialTheme.colorScheme.secondary,
+                                    icon = Icons.Rounded.CheckCircle
+                                )
+                            }
+                            is LocalTtsInitState.Initializing -> {
+                                StatusPill(
+                                    label = "MEMUAT…",
+                                    color = MaterialTheme.colorScheme.tertiary,
+                                    icon = Icons.Rounded.Refresh
+                                )
+                            }
+                            is LocalTtsInitState.Error -> {
+                                Surface(
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = MaterialTheme.colorScheme.errorContainer,
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .clickable(onClick = onRetryInit)
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.ErrorOutline,
-                                        contentDescription = "Coba ulang TTS",
-                                        tint = MaterialTheme.colorScheme.error,
-                                        modifier = Modifier.size(13.dp)
-                                    )
-                                    Text(
-                                        text = "ULANG",
-                                        style = MonoBadgeStyle,
-                                        color = MaterialTheme.colorScheme.error
-                                    )
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.ErrorOutline,
+                                            contentDescription = "Coba ulang TTS",
+                                            tint = MaterialTheme.colorScheme.error,
+                                            modifier = Modifier.size(13.dp)
+                                        )
+                                        Text(
+                                            text = "ULANG",
+                                            style = MonoBadgeStyle,
+                                            color = MaterialTheme.colorScheme.error
+                                        )
+                                    }
                                 }
                             }
                         }
                     }
-                } else {
-                    StatusPill(
-                        label = if (isServerConfigured) "API SIAP" else "ATUR URL",
-                        color = if (isServerConfigured) {
-                            MaterialTheme.colorScheme.secondary
-                        } else {
-                            MaterialTheme.colorScheme.primary
-                        },
-                        icon = Icons.Rounded.CloudQueue
-                    )
+                    TtsEngineMode.CLONE, TtsEngineMode.SERVER -> {
+                        StatusPill(
+                            label = if (isServerConfigured) "API SIAP" else "ATUR URL",
+                            color = if (isServerConfigured) {
+                                MaterialTheme.colorScheme.secondary
+                            } else {
+                                MaterialTheme.colorScheme.primary
+                            },
+                            icon = Icons.Rounded.CloudQueue
+                        )
+                    }
                 }
             }
 
@@ -895,10 +1068,18 @@ private fun EngineModeSwitch(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(4.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
+            horizontalArrangement = Arrangement.spacedBy(3.dp)
         ) {
             EngineTabButton(
-                label = stringResource(R.string.engine_local),
+                label = "AI",
+                icon = Icons.Rounded.AutoAwesome,
+                selected = selectedMode == TtsEngineMode.AI,
+                onClick = { onSelectMode(TtsEngineMode.AI) },
+                testTag = "engine_ai_tab",
+                modifier = Modifier.weight(1f)
+            )
+            EngineTabButton(
+                label = "Lokal",
                 icon = Icons.Rounded.OfflineBolt,
                 selected = selectedMode == TtsEngineMode.LOCAL,
                 onClick = { onSelectMode(TtsEngineMode.LOCAL) },
@@ -906,7 +1087,15 @@ private fun EngineModeSwitch(
                 modifier = Modifier.weight(1f)
             )
             EngineTabButton(
-                label = stringResource(R.string.engine_server),
+                label = "Clone",
+                icon = Icons.Rounded.Mic,
+                selected = selectedMode == TtsEngineMode.CLONE,
+                onClick = { onSelectMode(TtsEngineMode.CLONE) },
+                testTag = "engine_clone_tab",
+                modifier = Modifier.weight(1f)
+            )
+            EngineTabButton(
+                label = "Server",
                 icon = Icons.Rounded.CloudQueue,
                 selected = selectedMode == TtsEngineMode.SERVER,
                 onClick = { onSelectMode(TtsEngineMode.SERVER) },
@@ -943,18 +1132,18 @@ private fun EngineTabButton(
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.Center,
-            modifier = Modifier.padding(horizontal = 12.dp)
+            modifier = Modifier.padding(horizontal = 6.dp)
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = null,
                 tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(18.dp)
+                modifier = Modifier.size(16.dp)
             )
-            Spacer(modifier = Modifier.width(8.dp))
+            Spacer(modifier = Modifier.width(4.dp))
             Text(
                 text = label,
-                style = MaterialTheme.typography.labelLarge,
+                style = MaterialTheme.typography.labelMedium,
                 color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1
             )
@@ -1067,6 +1256,8 @@ private fun VoicePickerSheetContent(
         }
     }
 
+    val context = LocalContext.current
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -1079,6 +1270,38 @@ private fun VoicePickerSheetContent(
             style = MaterialTheme.typography.titleLarge,
             color = MaterialTheme.colorScheme.onSurface
         )
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            OutlinedButton(
+                onClick = {
+                    val installIntent = Intent(TextToSpeech.Engine.ACTION_INSTALL_TTS_DATA)
+                    runCatching { context.startActivity(installIntent) }
+                },
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 48.dp)
+                    .testTag("install_tts_data_button")
+            ) {
+                Text("Unduh Suara", maxLines = 1)
+            }
+            OutlinedButton(
+                onClick = {
+                    val settingsIntent = Intent("com.android.settings.TTS_SETTINGS")
+                    runCatching { context.startActivity(settingsIntent) }
+                },
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 48.dp)
+                    .testTag("open_tts_settings_button")
+            ) {
+                Text("Setelan TTS HP", maxLines = 1)
+            }
+        }
 
         OutlinedTextField(
             value = query,
@@ -1174,24 +1397,39 @@ private fun VoicePickerSheetContent(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
-                            Surface(
-                                shape = RoundedCornerShape(999.dp),
-                                color = if (voice.isOffline) {
-                                    MaterialTheme.colorScheme.secondaryContainer
-                                } else {
-                                    MaterialTheme.colorScheme.surfaceContainerHigh
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                if (voice.quality >= 400) {
+                                    Surface(
+                                        shape = RoundedCornerShape(999.dp),
+                                        color = MaterialTheme.colorScheme.primaryContainer
+                                    ) {
+                                        Text(
+                                            text = "HD",
+                                            style = MonoBadgeStyle,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp)
+                                        )
+                                    }
                                 }
-                            ) {
-                                Text(
-                                    text = if (voice.isOffline) "OFFLINE" else "NET",
-                                    style = MonoBadgeStyle,
+                                Surface(
+                                    shape = RoundedCornerShape(999.dp),
                                     color = if (voice.isOffline) {
-                                        MaterialTheme.colorScheme.secondary
+                                        MaterialTheme.colorScheme.secondaryContainer
                                     } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                    },
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                )
+                                        MaterialTheme.colorScheme.surfaceContainerHigh
+                                    }
+                                ) {
+                                    Text(
+                                        text = if (voice.isOffline) "OFFLINE" else "NET",
+                                        style = MonoBadgeStyle,
+                                        color = if (voice.isOffline) {
+                                            MaterialTheme.colorScheme.secondary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                    )
+                                }
                             }
                         }
                     }
