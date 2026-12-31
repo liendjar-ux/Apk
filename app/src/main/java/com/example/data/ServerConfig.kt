@@ -14,7 +14,9 @@ data class ServerConfig(
     val voiceName: String = "alloy",
     val apiKey: String = "",
     val responseFormat: String = "wav",
-    val payloadFormat: PayloadFormat = PayloadFormat.OPENAI
+    val payloadFormat: PayloadFormat = PayloadFormat.OPENAI,
+    val referenceAudioUrl: String = "",
+    val cachedServerVoices: List<String> = emptyList()
 ) {
     val fullUrl: String
         get() {
@@ -39,6 +41,12 @@ class ServerConfigStore(context: Context) {
         val formatRaw = prefs.getString(KEY_PAYLOAD_FORMAT, PayloadFormat.OPENAI.name)
         val payloadFormat = PayloadFormat.entries.firstOrNull { it.name == formatRaw }
             ?: PayloadFormat.OPENAI
+        val voicesRaw = prefs.getString(KEY_CACHED_VOICES, "").orEmpty()
+        val cachedVoices = voicesRaw
+            .split("\n")
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .distinct()
         return ServerConfig(
             baseUrl = prefs.getString(KEY_BASE_URL, "") ?: "",
             endpointPath = prefs.getString(KEY_ENDPOINT_PATH, "/v1/audio/speech")
@@ -47,11 +55,18 @@ class ServerConfigStore(context: Context) {
             voiceName = prefs.getString(KEY_VOICE_NAME, "alloy") ?: "alloy",
             apiKey = prefs.getString(KEY_API_KEY, "") ?: "",
             responseFormat = prefs.getString(KEY_RESPONSE_FORMAT, "wav") ?: "wav",
-            payloadFormat = payloadFormat
+            payloadFormat = payloadFormat,
+            referenceAudioUrl = prefs.getString(KEY_REF_AUDIO_URL, "") ?: "",
+            cachedServerVoices = cachedVoices
         )
     }
 
     fun save(config: ServerConfig) {
+        val cleanVoices = config.cachedServerVoices
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .distinct()
+            .joinToString("\n")
         prefs.edit()
             .putString(KEY_BASE_URL, config.baseUrl.trim())
             .putString(KEY_ENDPOINT_PATH, config.endpointPath.trim())
@@ -60,6 +75,8 @@ class ServerConfigStore(context: Context) {
             .putString(KEY_API_KEY, config.apiKey.trim())
             .putString(KEY_RESPONSE_FORMAT, config.responseFormat.trim().ifEmpty { "wav" })
             .putString(KEY_PAYLOAD_FORMAT, config.payloadFormat.name)
+            .putString(KEY_REF_AUDIO_URL, config.referenceAudioUrl.trim())
+            .putString(KEY_CACHED_VOICES, cleanVoices)
             .apply()
     }
 
@@ -71,5 +88,7 @@ class ServerConfigStore(context: Context) {
         private const val KEY_API_KEY = "api_key"
         private const val KEY_RESPONSE_FORMAT = "response_format"
         private const val KEY_PAYLOAD_FORMAT = "payload_format"
+        private const val KEY_REF_AUDIO_URL = "ref_audio_url"
+        private const val KEY_CACHED_VOICES = "cached_voices"
     }
 }

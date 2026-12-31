@@ -25,6 +25,11 @@ data class ConnectionTestResult(
     val message: String
 )
 
+sealed class ServerVoicesResult {
+    data class Success(val voices: List<String>, val endpoint: String) : ServerVoicesResult()
+    data class Error(val message: String) : ServerVoicesResult()
+}
+
 class TtsRepository(
     context: Context,
     private val dao: TtsClipDao
@@ -92,6 +97,9 @@ class TtsRepository(
                 put("speed", speed.toDouble())
                 put("pitch", pitch.toDouble())
                 put("format", config.responseFormat.ifBlank { "wav" })
+                if (config.referenceAudioUrl.isNotBlank()) {
+                    put("ref_audio_url", config.referenceAudioUrl.trim())
+                }
             }
         }
 
@@ -200,4 +208,83 @@ class TtsRepository(
                 )
             }
         }
+
+    suspend fun fetchServerVoices(config: ServerConfig): ServerVoicesResult =
+        withContext(Dispatchers.IO) {
+            if (!config.isConfigured) {
+                return@withContext ServerVoicesResult.Error(
+                    "Isi URL server terlebih dahulu (diawali http:// atau https://)."
+                )
+            }
+
+            val cleanBase = config.baseUrl.trim().trimEnd('/')
+            val candidates = listOf("/v1/audio/voices", "/api/voices", "/voices")
+            var lastError = "Server tidak mengembalikan daftar suara."
+
+            for (path in candidates) {
+                val url = "$cleanBase$path"
+                val reqBuilder = Request.Builder().url(url).get()
+                if (config.apiKey.isNotBlank()) {
+                    reqBuilder.addHeader("Authorization", "Bearer ${config.apiKey.trim()}")
+                }
+                try {
+                    httpClient.newCall(reqBuilder.build()).execute().use { response ->
+                        if (!response.isSuccessful) {
+                            lastError = "Endpoint $path menjawab HTTP ${response.code}"
+                            return@use
+                        }
+                        val bodyStr = response.body?.string().orEmpty().trim()
+                        val parsed = parseVoicesJson(bodyStr)
+                        if (parsed.isNotEmpty()) {
+                            return@withContext ServerVoicesResult.Success(parsed, path)
+                        } else {
+                            lastError = "Daftar suara dari $path kosong."
+                        }
+                    }
+                } catch (e: IOException) {
+                    lastError = "Gagal menghubungi server: ${e.localizedMessage ?: "cek jaringan"}"
+                } catch (e: IllegalArgumentException) {
+                    return@withContext ServerVoicesResult.Error("Format URL server tidak valid.")
+                }
+            }
+
+            ServerVoicesResult.Error(lastError)
+        }
+
+    private fun parseVoicesJson(raw: String): List<String> {
+        if (raw.isBlank()) return emptyList()
+        val result = mutableListOf<String>()
+        runCatching {
+            if (raw.startsWith("[")) {
+                val arr = org.json.JSONArray(raw)
+                extractVoicesFromArray(arr, result)
+            } else {
+                val obj = JSONObject(raw)
+                val arrayKey = listOf("voices", "data", "speakers", "items")
+                    .firstOrNull { obj.has(it) }
+                if (arrayKey != null) {
+                    val arr = obj.optJSONArray(arrayKey)
+                    if (arr != null) extractVoicesFromArray(arr, result)
+                }
+            }
+        }
+        return result.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+    }
+
+    private fun extractVoicesFromArray(arr: org.json.JSONArray, out: MutableList<String>) {
+        for (i in 0 until arr.length()) {
+            val item = arr.opt(i)
+            when (item) {
+                is String -> out.add(item)
+                is JSONObject -> {
+                    val id = item.optString("id").ifBlank {
+                        item.optString("voice_id").ifBlank {
+                            item.optString("name")
+                        }
+                    }
+                    if (id.isNotBlank()) out.add(id)
+                }
+            }
+        }
+    }
 }

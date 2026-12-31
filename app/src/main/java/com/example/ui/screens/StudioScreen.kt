@@ -119,6 +119,10 @@ fun StudioScreen(
     onOpenVoicePicker: () -> Unit,
     onDismissVoicePicker: () -> Unit,
     onSelectVoice: (LocalVoiceOption?) -> Unit,
+    onOpenServerVoicePicker: () -> Unit,
+    onDismissServerVoicePicker: () -> Unit,
+    onSelectServerVoice: (String) -> Unit,
+    onFetchServerVoices: () -> Unit,
     onRetryInit: () -> Unit,
     onSpeakOrStop: () -> Unit,
     onSaveAudio: () -> Unit,
@@ -466,7 +470,13 @@ fun StudioScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(MaterialTheme.shapes.medium)
-                                .clickable(onClick = onOpenServerSettings)
+                                .clickable {
+                                    if (state.serverConfig.isConfigured) {
+                                        onOpenServerVoicePicker()
+                                    } else {
+                                        onOpenServerSettings()
+                                    }
+                                }
                                 .testTag("server_voice_summary_button")
                         ) {
                             Row(
@@ -660,6 +670,28 @@ fun StudioScreen(
                 voices = voices,
                 selectedVoiceId = state.selectedVoice?.id,
                 onSelectVoice = onSelectVoice
+            )
+        }
+    }
+
+    if (state.showServerVoicePicker) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = onDismissServerVoicePicker,
+            sheetState = sheetState,
+            containerColor = MaterialTheme.colorScheme.surface,
+            contentColor = MaterialTheme.colorScheme.onSurface
+        ) {
+            ServerVoicePickerSheetContent(
+                currentVoice = state.serverConfig.voiceName,
+                fetchedVoices = state.serverConfig.cachedServerVoices,
+                isFetching = state.isFetchingServerVoices,
+                onFetchVoices = onFetchServerVoices,
+                onSelectVoice = onSelectServerVoice,
+                onOpenSettings = {
+                    onDismissServerVoicePicker()
+                    onOpenServerSettings()
+                }
             )
         }
     }
@@ -1168,3 +1200,169 @@ private fun VoicePickerSheetContent(
         }
     }
 }
+
+private val DefaultServerVoicePresets = listOf(
+    "alloy",
+    "nova",
+    "echo",
+    "onyx",
+    "shimmer",
+    "sage",
+    "af_heart",
+    "bm_george"
+)
+
+@Composable
+private fun ServerVoicePickerSheetContent(
+    currentVoice: String,
+    fetchedVoices: List<String>,
+    isFetching: Boolean,
+    onFetchVoices: () -> Unit,
+    onSelectVoice: (String) -> Unit,
+    onOpenSettings: () -> Unit
+) {
+    var customVoice by remember(currentVoice) { mutableStateOf(currentVoice) }
+    val allVoices = remember(fetchedVoices) {
+        if (fetchedVoices.isNotEmpty()) fetchedVoices else DefaultServerVoicePresets
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp)
+            .padding(bottom = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Karakter Suara Server",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = if (fetchedVoices.isNotEmpty()) {
+                        "${fetchedVoices.size} suara dimuat dari server"
+                    } else {
+                        "Preset umum OpenAI / Kokoro"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            OutlinedButton(
+                onClick = onFetchVoices,
+                enabled = !isFetching,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("sheet_fetch_voices_button")
+            ) {
+                if (isFetching) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Rounded.Refresh,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("Muat")
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            OutlinedTextField(
+                value = customVoice,
+                onValueChange = { customVoice = it },
+                label = { Text("Nama / ID suara kustom") },
+                singleLine = true,
+                shape = MaterialTheme.shapes.medium,
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("custom_server_voice_input")
+            )
+            Button(
+                onClick = { onSelectVoice(customVoice) },
+                enabled = customVoice.isNotBlank(),
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .height(54.dp)
+                    .testTag("apply_server_voice_button")
+            ) {
+                Text("Pakai")
+            }
+        }
+
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 280.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            items(allVoices, key = { it }) { voiceId ->
+                val isSelected = voiceId.equals(currentVoice, ignoreCase = true)
+                Surface(
+                    shape = MaterialTheme.shapes.medium,
+                    color = if (isSelected) {
+                        MaterialTheme.colorScheme.primaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.surfaceContainer
+                    },
+                    border = BorderStroke(
+                        1.dp,
+                        if (isSelected) MaterialTheme.colorScheme.primary else Color.Transparent
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(MaterialTheme.shapes.medium)
+                        .clickable { onSelectVoice(voiceId) }
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = voiceId,
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        if (isSelected) {
+                            Icon(
+                                imageVector = Icons.Rounded.CheckCircle,
+                                contentDescription = "Suara aktif",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        TextButton(
+            onClick = onOpenSettings,
+            modifier = Modifier.align(Alignment.End)
+        ) {
+            Text("Atur URL / Link Sampel Suara")
+        }
+    }
+}
+

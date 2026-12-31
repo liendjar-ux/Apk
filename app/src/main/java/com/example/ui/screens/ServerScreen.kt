@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -24,6 +25,7 @@ import androidx.compose.material.icons.rounded.CloudQueue
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.NetworkCheck
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
@@ -65,6 +67,7 @@ import com.example.ui.theme.MonoMetricStyle
 fun ServerScreen(
     initialConfig: ServerConfig,
     isTesting: Boolean,
+    isFetchingVoices: Boolean,
     testResult: ConnectionTestResult?,
     diagnostics: DeviceDiagnostics,
     ttsInitState: LocalTtsInitState,
@@ -73,6 +76,7 @@ fun ServerScreen(
     onBackToStudio: () -> Unit,
     onSaveConfig: (ServerConfig) -> Unit,
     onTestConnection: (ServerConfig) -> Unit,
+    onFetchVoices: (ServerConfig) -> Unit,
     modifier: Modifier = Modifier
 ) {
     BackHandler(onBack = onBackToStudio)
@@ -84,6 +88,7 @@ fun ServerScreen(
     var apiKey by remember(initialConfig.apiKey) { mutableStateOf(initialConfig.apiKey) }
     var responseFormat by remember(initialConfig.responseFormat) { mutableStateOf(initialConfig.responseFormat) }
     var payloadFormat by remember(initialConfig.payloadFormat) { mutableStateOf(initialConfig.payloadFormat) }
+    var referenceAudioUrl by remember(initialConfig.referenceAudioUrl) { mutableStateOf(initialConfig.referenceAudioUrl) }
     var showApiKey by remember { mutableStateOf(false) }
 
     val draftConfig = ServerConfig(
@@ -93,7 +98,9 @@ fun ServerScreen(
         voiceName = voiceName,
         apiKey = apiKey,
         responseFormat = responseFormat,
-        payloadFormat = payloadFormat
+        payloadFormat = payloadFormat,
+        referenceAudioUrl = referenceAudioUrl,
+        cachedServerVoices = initialConfig.cachedServerVoices
     )
 
     Box(modifier = modifier.fillMaxSize()) {
@@ -266,6 +273,80 @@ fun ServerScreen(
                             singleLine = true,
                             shape = MaterialTheme.shapes.medium,
                             modifier = Modifier.weight(1f)
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = if (initialConfig.cachedServerVoices.isNotEmpty()) {
+                                "Suara Server (${initialConfig.cachedServerVoices.size})"
+                            } else {
+                                "Preset Karakter Suara"
+                            },
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        OutlinedButton(
+                            onClick = { onFetchVoices(draftConfig) },
+                            enabled = !isFetchingVoices,
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("fetch_server_voices_button")
+                        ) {
+                            if (isFetchingVoices) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(14.dp),
+                                    strokeWidth = 2.dp
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Rounded.Refresh,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Muat Daftar")
+                        }
+                    }
+
+                    val voiceChips = remember(initialConfig.cachedServerVoices) {
+                        if (initialConfig.cachedServerVoices.isNotEmpty()) {
+                            initialConfig.cachedServerVoices
+                        } else {
+                            listOf("alloy", "nova", "echo", "onyx", "shimmer", "sage", "af_heart", "bm_george")
+                        }
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        voiceChips.forEach { preset ->
+                            FilterChip(
+                                selected = voiceName.equals(preset, ignoreCase = true),
+                                onClick = { voiceName = preset },
+                                label = { Text(preset) },
+                                modifier = Modifier.heightIn(min = 48.dp)
+                            )
+                        }
+                    }
+
+                    if (payloadFormat == PayloadFormat.SIMPLE) {
+                        OutlinedTextField(
+                            value = referenceAudioUrl,
+                            onValueChange = { referenceAudioUrl = it },
+                            label = { Text("Link Referensi Suara (Opsional)") },
+                            placeholder = { Text("http://.../sample.wav untuk voice cloning") },
+                            singleLine = true,
+                            shape = MaterialTheme.shapes.medium,
+                            modifier = Modifier.fillMaxWidth()
                         )
                     }
 

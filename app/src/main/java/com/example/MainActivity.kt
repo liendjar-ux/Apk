@@ -266,6 +266,10 @@ fun VoiceStudioApp(
                                 onOpenVoicePicker = { viewModel.setVoicePickerVisible(true) },
                                 onDismissVoicePicker = { viewModel.setVoicePickerVisible(false) },
                                 onSelectVoice = viewModel::selectVoice,
+                                onOpenServerVoicePicker = { viewModel.setServerVoicePickerVisible(true) },
+                                onDismissServerVoicePicker = { viewModel.setServerVoicePickerVisible(false) },
+                                onSelectServerVoice = viewModel::selectServerVoice,
+                                onFetchServerVoices = { viewModel.fetchServerVoices() },
                                 onRetryInit = viewModel::retryLocalTts,
                                 onSpeakOrStop = viewModel::speakOrStop,
                                 onSaveAudio = viewModel::saveAudioFile,
@@ -292,6 +296,7 @@ fun VoiceStudioApp(
                             ServerScreen(
                                 initialConfig = state.serverConfig,
                                 isTesting = state.isTestingConnection,
+                                isFetchingVoices = state.isFetchingServerVoices,
                                 testResult = state.connectionTestResult,
                                 diagnostics = viewModel.deviceDiagnostics,
                                 ttsInitState = ttsInitState,
@@ -299,7 +304,8 @@ fun VoiceStudioApp(
                                 diskUsageBytes = state.diskUsageBytes,
                                 onBackToStudio = { viewModel.navigateTo(StudioDestination.STUDIO) },
                                 onSaveConfig = viewModel::saveServerConfig,
-                                onTestConnection = viewModel::testConnection
+                                onTestConnection = viewModel::testConnection,
+                                onFetchVoices = { cfg -> viewModel.fetchServerVoices(cfg) }
                             )
                         }
                     }

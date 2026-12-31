@@ -13,6 +13,7 @@ import com.example.data.ConnectionTestResult
 import com.example.data.RemoteTtsResult
 import com.example.data.ServerConfig
 import com.example.data.ServerConfigStore
+import com.example.data.ServerVoicesResult
 import com.example.data.TtsClipEntity
 import com.example.data.TtsRepository
 import com.example.data.VoiceStudioDatabase
@@ -66,8 +67,10 @@ data class StudioUiState(
     val serverConfig: ServerConfig = ServerConfig(),
     val isTestingConnection: Boolean = false,
     val connectionTestResult: ConnectionTestResult? = null,
+    val isFetchingServerVoices: Boolean = false,
     val diskUsageBytes: Long = 0L,
-    val showVoicePicker: Boolean = false
+    val showVoicePicker: Boolean = false,
+    val showServerVoicePicker: Boolean = false
 )
 
 class VoiceStudioViewModel(application: Application) : AndroidViewModel(application) {
@@ -173,8 +176,51 @@ class VoiceStudioViewModel(application: Application) : AndroidViewModel(applicat
         _uiState.update { it.copy(showVoicePicker = visible) }
     }
 
+    fun setServerVoicePickerVisible(visible: Boolean) {
+        _uiState.update { it.copy(showServerVoicePicker = visible) }
+    }
+
     fun selectVoice(voice: LocalVoiceOption?) {
         _uiState.update { it.copy(selectedVoice = voice, showVoicePicker = false) }
+    }
+
+    fun selectServerVoice(voiceName: String, closeSheet: Boolean = true) {
+        val clean = voiceName.trim()
+        if (clean.isEmpty()) return
+        val updated = _uiState.value.serverConfig.copy(voiceName = clean)
+        serverConfigStore.save(updated)
+        _uiState.update {
+            it.copy(
+                serverConfig = updated,
+                showServerVoicePicker = if (closeSheet) false else it.showServerVoicePicker
+            )
+        }
+        emitMessage("Karakter suara server diubah ke \"$clean\".")
+    }
+
+    fun fetchServerVoices(configOverride: ServerConfig? = null) {
+        if (_uiState.value.isFetchingServerVoices) return
+        val targetConfig = configOverride ?: _uiState.value.serverConfig
+        _uiState.update { it.copy(isFetchingServerVoices = true) }
+        viewModelScope.launch {
+            when (val result = repository.fetchServerVoices(targetConfig)) {
+                is ServerVoicesResult.Success -> {
+                    val merged = targetConfig.copy(cachedServerVoices = result.voices)
+                    serverConfigStore.save(merged)
+                    _uiState.update {
+                        it.copy(
+                            isFetchingServerVoices = false,
+                            serverConfig = merged
+                        )
+                    }
+                    emitMessage("Berhasil memuat ${result.voices.size} suara dari ${result.endpoint}.")
+                }
+                is ServerVoicesResult.Error -> {
+                    _uiState.update { it.copy(isFetchingServerVoices = false) }
+                    emitMessage(result.message)
+                }
+            }
+        }
     }
 
     fun retryLocalTts() {
