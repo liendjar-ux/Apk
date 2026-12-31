@@ -1,5 +1,6 @@
 package com.example
 
+import android.app.Application
 import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -36,8 +37,10 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -49,16 +52,24 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
+import androidx.credentials.CredentialManager
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.ai.configureAppCheck
 import com.example.data.TtsClipEntity
+import com.example.firebase.CloudRepository
+import com.example.firebase.signOutFromGoogle
 import com.example.ui.StudioDestination
 import com.example.ui.VoiceStudioViewModel
+import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.HistoryScreen
 import com.example.ui.screens.ServerScreen
 import com.example.ui.screens.StudioScreen
 import com.example.ui.theme.VoiceStudioTheme
+import com.google.firebase.Firebase
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.FirebaseUser
+import com.google.firebase.auth.auth
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -71,8 +82,44 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent {
             VoiceStudioTheme {
-                VoiceStudioApp()
+                VoiceStudioRoot()
             }
+        }
+    }
+}
+
+@Composable
+private fun VoiceStudioRoot() {
+    var currentUser by remember { mutableStateOf<FirebaseUser?>(Firebase.auth.currentUser) }
+
+    DisposableEffect(Unit) {
+        val listener = FirebaseAuth.AuthStateListener { auth ->
+            currentUser = auth.currentUser
+        }
+        Firebase.auth.addAuthStateListener(listener)
+        onDispose { Firebase.auth.removeAuthStateListener(listener) }
+    }
+
+    val user = currentUser
+    if (user == null) {
+        AuthScreen(
+            onAuthSuccess = { currentUser = Firebase.auth.currentUser }
+        )
+    } else {
+        val uid = user.uid
+        val context = LocalContext.current
+        val application = context.applicationContext as Application
+        val cloudRepository = remember(uid) { CloudRepository(application) }
+        val displayName = user.displayName ?: user.email?.substringBefore('@') ?: "Kreator VoiceStudio"
+        key(uid) {
+            val vm: VoiceStudioViewModel = viewModel(
+                key = uid,
+                factory = VoiceStudioViewModel.factory(application, cloudRepository, displayName)
+            )
+            VoiceStudioApp(
+                currentUser = user,
+                viewModel = vm
+            )
         }
     }
 }
@@ -111,16 +158,20 @@ private val navItems = listOf(
 
 @Composable
 fun VoiceStudioApp(
-    viewModel: VoiceStudioViewModel = viewModel()
+    currentUser: FirebaseUser,
+    viewModel: VoiceStudioViewModel
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
+    val credentialManager = remember(context) { CredentialManager.create(context) }
 
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val ttsInitState by viewModel.ttsInitState.collectAsStateWithLifecycle()
     val voices by viewModel.availableVoices.collectAsStateWithLifecycle()
     val clips by viewModel.clips.collectAsStateWithLifecycle()
+    val cloudPresetsState by viewModel.cloudPresetsState.collectAsStateWithLifecycle()
+    val cloudClipCount by viewModel.cloudClipCount.collectAsStateWithLifecycle()
     val playbackState by viewModel.playbackState.collectAsStateWithLifecycle()
     val recordingState by viewModel.recordingState.collectAsStateWithLifecycle()
 
@@ -289,6 +340,14 @@ fun VoiceStudioApp(
                                 onSelectExpressionPreset = viewModel::applyExpressionPreset,
                                 onStyleInstructionChange = viewModel::updateStyleInstruction,
                                 onInsertExpressionTag = viewModel::appendExpressionTag,
+                                cloudPresetsState = cloudPresetsState,
+                                onOpenCloudPresets = { viewModel.setCloudPresetsSheetVisible(true) },
+                                onDismissCloudPresets = { viewModel.setCloudPresetsSheetVisible(false) },
+                                onOpenSaveCloudPreset = { viewModel.setSavePresetDialogVisible(true) },
+                                onDismissSaveCloudPreset = { viewModel.setSavePresetDialogVisible(false) },
+                                onSaveCloudPreset = viewModel::saveCurrentAsCloudPreset,
+                                onLoadCloudPreset = viewModel::loadCloudPreset,
+                                onDeleteCloudPreset = viewModel::deleteCloudPreset,
                                 onRetryInit = viewModel::retryLocalTts,
                                 onSpeakOrStop = viewModel::speakOrStop,
                                 onSaveAudio = viewModel::saveAudioFile,
@@ -321,6 +380,14 @@ fun VoiceStudioApp(
                                 ttsInitState = ttsInitState,
                                 voiceCount = voices.size,
                                 diskUsageBytes = state.diskUsageBytes,
+                                accountDisplayName = currentUser.displayName ?: currentUser.email ?: "Pengguna Google",
+                                accountUid = currentUser.uid,
+                                cloudPresetCount = (cloudPresetsState as? com.example.ui.CloudPresetsUiState.Success)?.presets?.size ?: 0,
+                                cloudClipCount = cloudClipCount,
+                                onSignOut = {
+                                    viewModel.stopAllAudio()
+                                    signOutFromGoogle(credentialManager, scope)
+                                },
                                 onBackToStudio = { viewModel.navigateTo(StudioDestination.STUDIO) },
                                 onSaveConfig = viewModel::saveServerConfig,
                                 onTestConnection = viewModel::testConnection,

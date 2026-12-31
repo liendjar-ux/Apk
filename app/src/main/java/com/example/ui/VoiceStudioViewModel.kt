@@ -5,6 +5,8 @@ import android.net.Uri
 import android.os.Build
 import android.provider.OpenableColumns
 import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.ai.GeminiExpressionPreset
 import com.example.ai.GeminiTtsResult
@@ -25,6 +27,10 @@ import com.example.data.ServerVoicesResult
 import com.example.data.TtsClipEntity
 import com.example.data.TtsRepository
 import com.example.data.VoiceStudioDatabase
+import com.example.firebase.CloudRepository
+import com.example.firebase.ScriptPresetDoc
+import com.google.firebase.firestore.FirebaseFirestoreException
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -34,10 +40,18 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.io.File
+
+sealed interface CloudPresetsUiState {
+    data object Loading : CloudPresetsUiState
+    data class Success(val presets: List<ScriptPresetDoc>) : CloudPresetsUiState
+    data class Error(val message: String) : CloudPresetsUiState
+}
 
 enum class TtsEngineMode {
     AI,
@@ -95,6 +109,8 @@ data class StudioUiState(
     val selectedExpression: GeminiExpressionPreset = GeminiExpressionPreset.NATURAL,
     val styleInstruction: String = "",
     val showGeminiVoicePicker: Boolean = false,
+    val showCloudPresetsSheet: Boolean = false,
+    val showSavePresetDialog: Boolean = false,
     val synthesisPhase: SynthesisPhase = SynthesisPhase.IDLE,
     val serverConfig: ServerConfig = ServerConfig(),
     val isTestingConnection: Boolean = false,
@@ -105,7 +121,11 @@ data class StudioUiState(
     val showServerVoicePicker: Boolean = false
 )
 
-class VoiceStudioViewModel(application: Application) : AndroidViewModel(application) {
+class VoiceStudioViewModel(
+    application: Application,
+    private val cloudRepository: CloudRepository,
+    private val initialDisplayName: String
+) : AndroidViewModel(application) {
     private val database = VoiceStudioDatabase.getInstance(application)
     private val repository = TtsRepository(application, database.ttsClipDao())
     private val serverConfigStore = ServerConfigStore(application)
@@ -159,6 +179,37 @@ class VoiceStudioViewModel(application: Application) : AndroidViewModel(applicat
             initialValue = emptyList()
         )
 
+    val cloudPresetsState: StateFlow<CloudPresetsUiState> = cloudRepository.observePresets()
+        .map<List<ScriptPresetDoc>, CloudPresetsUiState> { CloudPresetsUiState.Success(it) }
+        .catch { error ->
+            val firestoreError = generateSequence(error) { it.cause }
+                .filterIsInstance<FirebaseFirestoreException>()
+                .firstOrNull()
+            if (firestoreError == null && error is CancellationException) throw error
+            val rootError = firestoreError ?: error
+            emit(CloudPresetsUiState.Error(rootError.message ?: "Gagal memuat preset cloud."))
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000L),
+            initialValue = CloudPresetsUiState.Loading
+        )
+
+    val cloudClipCount: StateFlow<Int> = cloudRepository.observeCloudClips()
+        .map { it.size }
+        .catch { error ->
+            val firestoreError = generateSequence(error) { it.cause }
+                .filterIsInstance<FirebaseFirestoreException>()
+                .firstOrNull()
+            if (firestoreError == null && error is CancellationException) throw error
+            emit(0)
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000L),
+            initialValue = 0
+        )
+
     private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 4)
     val messages: SharedFlow<String> = _messages.asSharedFlow()
 
@@ -178,6 +229,9 @@ class VoiceStudioViewModel(application: Application) : AndroidViewModel(applicat
 
     init {
         refreshDiskUsage()
+        viewModelScope.launch {
+            cloudRepository.ensureUserProfile(displayName = initialDisplayName)
+        }
     }
 
     fun navigateTo(destination: StudioDestination) {
@@ -266,6 +320,76 @@ class VoiceStudioViewModel(application: Application) : AndroidViewModel(applicat
                 else -> "$current $cue "
             }
             state.copy(scriptText = updated)
+        }
+    }
+
+    fun setCloudPresetsSheetVisible(visible: Boolean) {
+        _uiState.update { it.copy(showCloudPresetsSheet = visible) }
+    }
+
+    fun setSavePresetDialogVisible(visible: Boolean) {
+        _uiState.update { it.copy(showSavePresetDialog = visible) }
+    }
+
+    fun saveCurrentAsCloudPreset(title: String) {
+        val state = _uiState.value
+        val script = state.scriptText.trim()
+        if (script.isEmpty()) {
+            emitMessage("Isi naskah terlebih dahulu sebelum menyimpan ke Cloud.")
+            return
+        }
+        val activeVoice = when (state.engineMode) {
+            TtsEngineMode.AI -> state.geminiVoiceId
+            TtsEngineMode.LOCAL -> state.selectedVoice?.id ?: "default"
+            TtsEngineMode.CLONE -> state.serverConfig.refSampleName.ifBlank { "clone" }
+            TtsEngineMode.SERVER -> state.serverConfig.voiceName.ifBlank { "default" }
+        }
+        _uiState.update { it.copy(showSavePresetDialog = false) }
+        viewModelScope.launch {
+            val result = cloudRepository.savePreset(
+                title = title,
+                scriptText = script,
+                engineMode = state.engineMode.name,
+                voiceId = activeVoice,
+                languageCode = state.geminiLanguageCode,
+                expressionPreset = state.selectedExpression.name,
+                styleInstruction = state.styleInstruction,
+                speechRate = state.speechRate,
+                pitch = state.pitch
+            )
+            result.onSuccess {
+                emitMessage("Preset \"$title\" tersimpan ke Cloud.")
+            }.onFailure { err ->
+                emitMessage(err.localizedMessage ?: "Gagal menyimpan preset ke Cloud.")
+            }
+        }
+    }
+
+    fun loadCloudPreset(preset: ScriptPresetDoc) {
+        val mode = TtsEngineMode.entries.firstOrNull { it.name == preset.engineMode } ?: TtsEngineMode.AI
+        val expression = GeminiExpressionPreset.entries.firstOrNull { it.name == preset.expressionPreset }
+            ?: GeminiExpressionPreset.NATURAL
+        _uiState.update {
+            it.copy(
+                engineMode = mode,
+                scriptText = preset.scriptText,
+                geminiVoiceId = if (mode == TtsEngineMode.AI) preset.voiceId.ifBlank { "Kore" } else it.geminiVoiceId,
+                geminiLanguageCode = preset.languageCode.ifBlank { "id-ID" },
+                selectedExpression = expression,
+                styleInstruction = preset.styleInstruction,
+                speechRate = preset.speechRate.toFloat().coerceIn(0.5f, 2.0f),
+                pitch = preset.pitch.toFloat().coerceIn(0.5f, 1.8f),
+                showCloudPresetsSheet = false
+            )
+        }
+        emitMessage("Preset \"${preset.title}\" dimuat ke Studio.")
+    }
+
+    fun deleteCloudPreset(preset: ScriptPresetDoc) {
+        viewModelScope.launch {
+            cloudRepository.deletePreset(preset.id)
+                .onSuccess { emitMessage("Preset \"${preset.title}\" dihapus dari Cloud.") }
+                .onFailure { err -> emitMessage(err.localizedMessage ?: "Gagal menghapus preset cloud.") }
         }
     }
 
@@ -398,6 +522,18 @@ class VoiceStudioViewModel(application: Application) : AndroidViewModel(applicat
                         fileSizeBytes = result.sizeBytes
                     )
                     repository.insertClip(clip)
+                    viewModelScope.launch {
+                        cloudRepository.saveClipMetadata(
+                            text = clip.text,
+                            engineType = clip.engineType,
+                            voiceLabel = clip.voiceLabel,
+                            fileName = clip.fileName,
+                            mimeType = clip.mimeType,
+                            fileSizeBytes = clip.fileSizeBytes,
+                            speechRate = clip.speechRate,
+                            pitch = clip.pitch
+                        )
+                    }
                     refreshDiskUsage()
                     _uiState.update { it.copy(synthesisPhase = SynthesisPhase.IDLE) }
 
@@ -547,6 +683,7 @@ class VoiceStudioViewModel(application: Application) : AndroidViewModel(applicat
                         fileSizeBytes = result.sizeBytes
                     )
                     repository.insertClip(clip)
+                    mirrorClipToCloud(clip)
                     refreshDiskUsage()
                     _uiState.update { it.copy(synthesisPhase = SynthesisPhase.IDLE) }
 
@@ -624,19 +761,19 @@ class VoiceStudioViewModel(application: Application) : AndroidViewModel(applicat
         }
 
         viewModelScope.launch {
-            repository.insertClip(
-                TtsClipEntity(
-                    text = meta.text,
-                    filePath = file.absolutePath,
-                    fileName = file.name,
-                    engineType = "LOCAL",
-                    voiceLabel = meta.voiceLabel,
-                    speechRate = meta.speechRate,
-                    pitch = meta.pitch,
-                    mimeType = "audio/wav",
-                    fileSizeBytes = file.length()
-                )
+            val localClip = TtsClipEntity(
+                text = meta.text,
+                filePath = file.absolutePath,
+                fileName = file.name,
+                engineType = "LOCAL",
+                voiceLabel = meta.voiceLabel,
+                speechRate = meta.speechRate,
+                pitch = meta.pitch,
+                mimeType = "audio/wav",
+                fileSizeBytes = file.length()
             )
+            repository.insertClip(localClip)
+            mirrorClipToCloud(localClip)
             refreshDiskUsage()
             emitMessage("WAV tersimpan di Riwayat (${formatBytes(file.length())}).")
         }
@@ -670,6 +807,7 @@ class VoiceStudioViewModel(application: Application) : AndroidViewModel(applicat
                         fileSizeBytes = result.sizeBytes
                     )
                     repository.insertClip(clip)
+                    mirrorClipToCloud(clip)
                     refreshDiskUsage()
                     _uiState.update { it.copy(synthesisPhase = SynthesisPhase.IDLE) }
 
@@ -758,6 +896,21 @@ class VoiceStudioViewModel(application: Application) : AndroidViewModel(applicat
         }
     }
 
+    private fun mirrorClipToCloud(clip: TtsClipEntity) {
+        viewModelScope.launch {
+            cloudRepository.saveClipMetadata(
+                text = clip.text,
+                engineType = clip.engineType,
+                voiceLabel = clip.voiceLabel,
+                fileName = clip.fileName,
+                mimeType = clip.mimeType,
+                fileSizeBytes = clip.fileSizeBytes,
+                speechRate = clip.speechRate,
+                pitch = clip.pitch
+            )
+        }
+    }
+
     private fun emitMessage(message: String) {
         _messages.tryEmit(message)
     }
@@ -774,6 +927,17 @@ class VoiceStudioViewModel(application: Application) : AndroidViewModel(applicat
                 bytes >= 1024 * 1024 -> String.format("%.1f MB", bytes / (1024f * 1024f))
                 bytes >= 1024 -> String.format("%.1f KB", bytes / 1024f)
                 else -> "$bytes B"
+            }
+        }
+
+        fun factory(
+            application: Application,
+            cloudRepository: CloudRepository,
+            displayName: String
+        ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
+            @Suppress("UNCHECKED_CAST")
+            override fun <T : ViewModel> create(modelClass: Class<T>): T {
+                return VoiceStudioViewModel(application, cloudRepository, displayName) as T
             }
         }
     }

@@ -1,0 +1,172 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidEngineMode(mode) {
+      return mode in ['AI', 'LOCAL', 'CLONE', 'SERVER'];
+    }
+
+    function isValidClipEngineType(engineType) {
+      return engineType in ['GEMINI_AI', 'LOCAL', 'CLONE', 'SERVER'];
+    }
+
+    function isValidUserProfile(data, userId) {
+      return data.userId is string &&
+        data.userId == userId &&
+        data.userId == request.auth.uid &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
+        data.defaultEngineMode is string && isValidEngineMode(data.defaultEngineMode) &&
+        data.defaultGeminiVoice is string && data.defaultGeminiVoice.size() >= 1 && data.defaultGeminiVoice.size() <= 50 &&
+        data.defaultLanguageCode is string && data.defaultLanguageCode.size() >= 2 && data.defaultLanguageCode.size() <= 16 &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidScriptPreset(data, userId) {
+      return data.userId is string &&
+        data.userId == userId &&
+        data.userId == request.auth.uid &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 80 &&
+        data.scriptText is string && data.scriptText.size() >= 1 && data.scriptText.size() <= 5000 &&
+        data.engineMode is string && isValidEngineMode(data.engineMode) &&
+        data.voiceId is string && data.voiceId.size() >= 1 && data.voiceId.size() <= 100 &&
+        data.languageCode is string && data.languageCode.size() >= 2 && data.languageCode.size() <= 16 &&
+        data.expressionPreset is string && data.expressionPreset.size() >= 1 && data.expressionPreset.size() <= 40 &&
+        data.styleInstruction is string && data.styleInstruction.size() <= 500 &&
+        data.speechRate is number && data.speechRate >= 0.5 && data.speechRate <= 2.0 &&
+        data.pitch is number && data.pitch >= 0.5 && data.pitch <= 1.8 &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidClipMetadata(data, userId) {
+      return data.userId is string &&
+        data.userId == userId &&
+        data.userId == request.auth.uid &&
+        data.text is string && data.text.size() >= 1 && data.text.size() <= 5000 &&
+        data.engineType is string && isValidClipEngineType(data.engineType) &&
+        data.voiceLabel is string && data.voiceLabel.size() >= 1 && data.voiceLabel.size() <= 140 &&
+        data.fileName is string && data.fileName.size() >= 1 && data.fileName.size() <= 160 &&
+        data.mimeType is string && data.mimeType.size() >= 1 && data.mimeType.size() <= 60 &&
+        data.fileSizeBytes is int && data.fileSizeBytes >= 0 && data.fileSizeBytes <= 200000000 &&
+        data.speechRate is number && data.speechRate >= 0.5 && data.speechRate <= 2.0 &&
+        data.pitch is number && data.pitch >= 0.5 && data.pitch <= 1.8 &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+
+      allow create: if isOwner(userId) &&
+        isValidId(userId) &&
+        incoming().keys().hasAll([
+          'userId', 'displayName', 'defaultEngineMode',
+          'defaultGeminiVoice', 'defaultLanguageCode', 'createdAt', 'updatedAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'userId', 'displayName', 'defaultEngineMode',
+          'defaultGeminiVoice', 'defaultLanguageCode', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidUserProfile(incoming(), userId);
+
+      allow update: if isOwner(userId) &&
+        isValidId(userId) &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName', 'defaultEngineMode', 'defaultGeminiVoice',
+          'defaultLanguageCode', 'updatedAt'
+        ]);
+
+      allow delete: if isOwner(userId) && isValidId(userId);
+
+      match /presets/{presetId} {
+        allow get: if isOwner(userId) && isValidId(presetId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+          isValidId(presetId) &&
+          incoming().keys().hasAll([
+            'userId', 'title', 'scriptText', 'engineMode', 'voiceId',
+            'languageCode', 'expressionPreset', 'styleInstruction',
+            'speechRate', 'pitch', 'createdAt', 'updatedAt'
+          ]) &&
+          incoming().keys().hasOnly([
+            'userId', 'title', 'scriptText', 'engineMode', 'voiceId',
+            'languageCode', 'expressionPreset', 'styleInstruction',
+            'speechRate', 'pitch', 'createdAt', 'updatedAt'
+          ]) &&
+          isValidScriptPreset(incoming(), userId);
+
+        allow update: if isOwner(userId) &&
+          isValidId(presetId) &&
+          isValidScriptPreset(incoming(), userId) &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'scriptText', 'engineMode', 'voiceId', 'languageCode',
+            'expressionPreset', 'styleInstruction', 'speechRate', 'pitch', 'updatedAt'
+          ]);
+
+        allow delete: if isOwner(userId) && isValidId(presetId);
+      }
+
+      match /clips/{clipId} {
+        allow get: if isOwner(userId) && isValidId(clipId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+          isValidId(clipId) &&
+          incoming().keys().hasAll([
+            'userId', 'text', 'engineType', 'voiceLabel', 'fileName',
+            'mimeType', 'fileSizeBytes', 'speechRate', 'pitch',
+            'createdAt', 'updatedAt'
+          ]) &&
+          incoming().keys().hasOnly([
+            'userId', 'text', 'engineType', 'voiceLabel', 'fileName',
+            'mimeType', 'fileSizeBytes', 'speechRate', 'pitch',
+            'createdAt', 'updatedAt'
+          ]) &&
+          isValidClipMetadata(incoming(), userId);
+
+        allow update: if isOwner(userId) &&
+          isValidId(clipId) &&
+          isValidClipMetadata(incoming(), userId) &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'voiceLabel', 'updatedAt'
+          ]);
+
+        allow delete: if isOwner(userId) && isValidId(clipId);
+      }
+    }
+  }
+}

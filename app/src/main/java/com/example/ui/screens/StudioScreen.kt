@@ -42,9 +42,11 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AudioFile
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.BookmarkAdd
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Clear
+import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.CloudQueue
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.DeleteOutline
@@ -114,6 +116,8 @@ import com.example.ai.GeminiVoiceOption
 import com.example.audio.LocalTtsInitState
 import com.example.audio.LocalVoiceOption
 import com.example.audio.RecordingState
+import com.example.firebase.ScriptPresetDoc
+import com.example.ui.CloudPresetsUiState
 import com.example.ui.DeviceDiagnostics
 import com.example.ui.StudioUiState
 import com.example.ui.SynthesisPhase
@@ -159,6 +163,14 @@ fun StudioScreen(
     onSelectExpressionPreset: (GeminiExpressionPreset) -> Unit,
     onStyleInstructionChange: (String) -> Unit,
     onInsertExpressionTag: (String) -> Unit,
+    cloudPresetsState: CloudPresetsUiState,
+    onOpenCloudPresets: () -> Unit,
+    onDismissCloudPresets: () -> Unit,
+    onOpenSaveCloudPreset: () -> Unit,
+    onDismissSaveCloudPreset: () -> Unit,
+    onSaveCloudPreset: (String) -> Unit,
+    onLoadCloudPreset: (ScriptPresetDoc) -> Unit,
+    onDeleteCloudPreset: (ScriptPresetDoc) -> Unit,
     onRetryInit: () -> Unit,
     onSpeakOrStop: () -> Unit,
     onSaveAudio: () -> Unit,
@@ -290,6 +302,28 @@ fun StudioScreen(
                         }
 
                         Row {
+                            IconButton(
+                                onClick = onOpenSaveCloudPreset,
+                                modifier = Modifier.testTag("save_cloud_preset_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.BookmarkAdd,
+                                    contentDescription = "Simpan naskah ke cloud",
+                                    tint = MaterialTheme.colorScheme.secondary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                            IconButton(
+                                onClick = onOpenCloudPresets,
+                                modifier = Modifier.testTag("open_cloud_presets_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.CloudDone,
+                                    contentDescription = "Buka naskah cloud tersimpan",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
                             IconButton(
                                 onClick = {
                                     val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
@@ -803,6 +837,31 @@ fun StudioScreen(
                     )
                 }
             }
+        }
+    }
+
+    if (state.showSavePresetDialog) {
+        val suggested = state.scriptText.trim().lineSequence().firstOrNull().orEmpty().take(36)
+        SaveCloudPresetDialog(
+            initialTitle = suggested,
+            onDismiss = onDismissSaveCloudPreset,
+            onConfirm = onSaveCloudPreset
+        )
+    }
+
+    if (state.showCloudPresetsSheet) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = onDismissCloudPresets,
+            sheetState = sheetState,
+            containerColor = MaterialTheme.colorScheme.surface,
+            contentColor = MaterialTheme.colorScheme.onSurface
+        ) {
+            CloudPresetsSheetContent(
+                uiState = cloudPresetsState,
+                onLoadPreset = onLoadCloudPreset,
+                onDeletePreset = onDeleteCloudPreset
+            )
         }
     }
 

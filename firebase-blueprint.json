@@ -1,0 +1,171 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "User preferences and default studio settings synced per Google account.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID."
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Display name shown in the Studio account panel."
+        },
+        "defaultEngineMode": {
+          "type": "string",
+          "enum": ["AI", "LOCAL", "CLONE", "SERVER"],
+          "description": "Preferred TTS engine mode."
+        },
+        "defaultGeminiVoice": {
+          "type": "string",
+          "description": "Preferred expressive Gemini TTS voice ID."
+        },
+        "defaultLanguageCode": {
+          "type": "string",
+          "description": "Preferred BCP-47 language code."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp written via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last-updated timestamp written via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": ["userId", "displayName", "defaultEngineMode", "defaultGeminiVoice", "defaultLanguageCode", "createdAt", "updatedAt"]
+    },
+    "ScriptPreset": {
+      "title": "ScriptPreset",
+      "description": "Saved TTS script and voice expression preset owned by a user.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID."
+        },
+        "title": {
+          "type": "string",
+          "description": "Short preset title."
+        },
+        "scriptText": {
+          "type": "string",
+          "description": "Script text content including optional expression tags."
+        },
+        "engineMode": {
+          "type": "string",
+          "enum": ["AI", "LOCAL", "CLONE", "SERVER"],
+          "description": "Engine mode saved with this preset."
+        },
+        "voiceId": {
+          "type": "string",
+          "description": "Voice identifier for the selected engine."
+        },
+        "languageCode": {
+          "type": "string",
+          "description": "BCP-47 language code."
+        },
+        "expressionPreset": {
+          "type": "string",
+          "description": "Expression preset enum name."
+        },
+        "styleInstruction": {
+          "type": "string",
+          "description": "Optional custom style direction text."
+        },
+        "speechRate": {
+          "type": "number",
+          "description": "Speech rate between 0.5 and 2.0."
+        },
+        "pitch": {
+          "type": "number",
+          "description": "Pitch multiplier between 0.5 and 1.8."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp written via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last-updated timestamp written via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": ["userId", "title", "scriptText", "engineMode", "voiceId", "languageCode", "expressionPreset", "styleInstruction", "speechRate", "pitch", "createdAt", "updatedAt"]
+    },
+    "ClipMetadata": {
+      "title": "ClipMetadata",
+      "description": "Cloud-synced metadata record for generated TTS audio clips (binary audio stays on device).",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID."
+        },
+        "text": {
+          "type": "string",
+          "description": "Synthesized script text."
+        },
+        "engineType": {
+          "type": "string",
+          "enum": ["GEMINI_AI", "LOCAL", "CLONE", "SERVER"],
+          "description": "Engine type that synthesized this clip."
+        },
+        "voiceLabel": {
+          "type": "string",
+          "description": "Readable voice and expression label."
+        },
+        "fileName": {
+          "type": "string",
+          "description": "Generated local audio file name."
+        },
+        "mimeType": {
+          "type": "string",
+          "description": "Audio MIME type."
+        },
+        "fileSizeBytes": {
+          "type": "integer",
+          "description": "File size in bytes."
+        },
+        "speechRate": {
+          "type": "number",
+          "description": "Speech rate between 0.5 and 2.0."
+        },
+        "pitch": {
+          "type": "number",
+          "description": "Pitch multiplier between 0.5 and 1.8."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp written via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last-updated timestamp written via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": ["userId", "text", "engineType", "voiceLabel", "fileName", "mimeType", "fileSizeBytes", "speechRate", "pitch", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Per-user VoiceStudio Lite preferences."
+    },
+    "/users/{userId}/presets/{presetId}": {
+      "schema": { "$ref": "#/entities/ScriptPreset" },
+      "description": "Per-user saved scripts and expressive TTS presets."
+    },
+    "/users/{userId}/clips/{clipId}": {
+      "schema": { "$ref": "#/entities/ClipMetadata" },
+      "description": "Per-user synced TTS clip metadata log."
+    }
+  }
+}
