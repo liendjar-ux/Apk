@@ -1,0 +1,52 @@
+<resources>
+    <string name="app_name">VoiceStudio Lite</string>
+    <string name="nav_studio">Studio</string>
+    <string name="nav_history">Riwayat</string>
+    <string name="nav_server">Server</string>
+
+    <string name="studio_tagline">TTS Ringan • Siap ARMv7</string>
+    <string name="engine_local">Lokal (HP)</string>
+    <string name="engine_server">Server API</string>
+    <string name="status_ready">Siap bicara</string>
+    <string name="status_initializing">Menyiapkan mesin TTS…</string>
+    <string name="status_speaking">Sedang membacakan…</string>
+    <string name="status_synthesizing">Merender audio…</string>
+    <string name="status_error">Mesin TTS tidak tersedia</string>
+    <string name="status_server_mode">Mode server aktif</string>
+
+    <string name="script_label">Naskah Teks</string>
+    <string name="script_placeholder">Ketik atau tempel teks yang ingin diubah menjadi suara…</string>
+    <string name="action_paste">Tempel</string>
+    <string name="action_clear">Hapus</string>
+    <string name="action_play">Putar</string>
+    <string name="action_stop">Berhenti</string>
+    <string name="action_save_wav">Simpan WAV</string>
+    <string name="action_reset">Reset</string>
+    <string name="action_share">Bagikan</string>
+    <string name="action_export">Ekspor</string>
+    <string name="action_load_script">Pakai Teks</string>
+    <string name="action_delete">Hapus</string>
+    <string name="action_test_connection">Tes Koneksi</string>
+    <string name="action_save_settings">Simpan Pengaturan</string>
+    <string name="action_choose_voice">Pilih Suara</string>
+
+    <string name="control_speed">Kecepatan</string>
+    <string name="control_pitch">Nada (Pitch)</string>
+    <string name="control_voice">Suara</string>
+    <string name="control_default_voice">Suara Bawaan Sistem</string>
+    <string name="control_server_voice">Nama Suara Server</string>
+
+    <string name="sample_id_1">Halo! Ini adalah uji suara Bahasa Indonesia di VoiceStudio Lite untuk perangkat ARMv7.</string>
+    <string name="sample_id_2">Selamat datang. Semua proses teks ke suara berjalan ringan dan hemat memori.</string>
+    <string name="sample_en_1">Hello from VoiceStudio Lite. Lightweight text to speech built to run anywhere.</string>
+
+    <string name="history_title">Riwayat Audio</string>
+    <string name="history_empty_title">Belum ada rekaman TTS</string>
+    <string name="history_empty_subtitle">Tekan Simpan WAV di tab Studio untuk menyimpan hasil suara lokal maupun dari server.</string>
+
+    <string name="server_title">Server &amp; Perangkat</string>
+    <string name="server_card_title">Koneksi Server VoiceStudio</string>
+    <string name="server_card_desc">Offload sintesis suara berat ke PC atau server lokal (OpenAI-compatible / Custom JSON).</string>
+    <string name="device_card_title">Diagnostik Perangkat &amp; ABI</string>
+    <string name="device_abi_note">APK ini ringan tanpa library AI native berat, sehingga berjalan lancar di chipset 32-bit armeabi-v7a maupun 64-bit arm64-v8a.</string>
+</resources>

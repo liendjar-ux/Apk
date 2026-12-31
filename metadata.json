@@ -1,0 +1,6 @@
+{
+  "name": "VoiceStudio Lite",
+  "description": "Aplikasi TTS ringan yang kompatibel dengan armeabi-v7a: mendukung Android Text-to-Speech lokal (ekspor WAV) serta koneksi API server VoiceStudio.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
