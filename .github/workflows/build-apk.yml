@@ -20,12 +20,26 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
+          cache: gradle
 
       - name: Set up Android SDK
         uses: android-actions/setup-android@v4
 
       - name: Accept Android SDK licenses
         run: yes | sdkmanager --licenses > /dev/null 2>&1 || true
+
+      - name: Check google-services.json
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: |
+          if [ ! -f app/google-services.json ] && [ -n "$GOOGLE_SERVICES_JSON" ]; then
+            printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
+            echo "Restored app/google-services.json from GitHub Secret."
+          elif [ -f app/google-services.json ]; then
+            echo "Found app/google-services.json in repository."
+          else
+            echo "::warning::app/google-services.json is missing. APK will compile, but Firebase/Google Sign-In requires it at runtime."
+          fi
 
       - name: Ensure debug keystore exists
         run: |
@@ -45,7 +59,7 @@ jobs:
         run: chmod +x gradlew
 
       - name: Build Debug APK
-        run: ./gradlew :app:assembleDebug --no-daemon -Dorg.gradle.jvmargs="-Xmx3g -Dfile.encoding=UTF-8"
+        run: ./gradlew :app:assembleDebug --no-daemon --stacktrace -Dorg.gradle.workers.max=2 -Dorg.gradle.jvmargs="-Xmx4g -Dfile.encoding=UTF-8"
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
