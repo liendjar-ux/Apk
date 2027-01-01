@@ -22,6 +22,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Forum
+import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.PersonAdd
 import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.TheaterComedy
@@ -31,7 +35,9 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
@@ -51,6 +57,8 @@ import androidx.compose.ui.unit.dp
 import com.example.ai.GeminiExpressionPreset
 import com.example.ai.GeminiTtsCatalog
 import com.example.ai.GeminiVoiceOption
+import com.example.ai.SpeakerConfig
+import com.example.ui.VoiceStudioViewModel
 import com.example.ui.theme.MonoBadgeStyle
 
 @Composable
@@ -59,11 +67,20 @@ fun GeminiTtsPanel(
     selectedLanguageCode: String,
     selectedExpression: GeminiExpressionPreset,
     styleInstruction: String,
+    isMultiSpeaker: Boolean,
+    speakers: List<SpeakerConfig>,
     onOpenVoicePicker: () -> Unit,
     onSelectLanguage: (String) -> Unit,
     onSelectExpression: (GeminiExpressionPreset) -> Unit,
     onStyleInstructionChange: (String) -> Unit,
     onInsertTag: (String) -> Unit,
+    onMultiSpeakerModeChange: (Boolean) -> Unit,
+    onAddSpeaker: () -> Unit,
+    onRemoveSpeaker: (String) -> Unit,
+    onSpeakerNameChange: (String, String) -> Unit,
+    onOpenSpeakerVoicePicker: (String) -> Unit,
+    onInsertSpeakerCue: (String) -> Unit,
+    onLoadSampleDialogue: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val activeVoice = remember(selectedVoiceId) {
@@ -74,79 +91,233 @@ fun GeminiTtsPanel(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // Voice selector card
+        // Mode switch: 1 Pembicara | Multi-Speaker
         Surface(
             shape = MaterialTheme.shapes.medium,
             color = MaterialTheme.colorScheme.surfaceContainer,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(MaterialTheme.shapes.medium)
-                .clickable(onClick = onOpenVoicePicker)
-                .testTag("gemini_voice_picker_button")
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            modifier = Modifier.fillMaxWidth()
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                    .padding(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                SpeakerModeTab(
+                    selected = !isMultiSpeaker,
+                    label = "1 Pembicara",
+                    icon = Icons.Rounded.Person,
+                    onClick = { onMultiSpeakerModeChange(false) },
+                    testTag = "speaker_mode_single",
+                    modifier = Modifier.weight(1f)
+                )
+                SpeakerModeTab(
+                    selected = isMultiSpeaker,
+                    label = "Multi-Speaker (${speakers.size})",
+                    icon = Icons.Rounded.Forum,
+                    onClick = { onMultiSpeakerModeChange(true) },
+                    testTag = "speaker_mode_multi",
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
+
+        if (!isMultiSpeaker) {
+            // Single-speaker voice selector card
+            Surface(
+                shape = MaterialTheme.shapes.medium,
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(MaterialTheme.shapes.medium)
+                    .clickable(onClick = onOpenVoicePicker)
+                    .testTag("gemini_voice_picker_button")
             ) {
                 Row(
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = MaterialTheme.colorScheme.primaryContainer
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.AutoAwesome,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier
-                                .padding(8.dp)
-                                .size(18.dp)
-                        )
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.AutoAwesome,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier
+                                    .padding(8.dp)
+                                    .size(18.dp)
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Karakter Suara AI",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = "${activeVoice.label} • ${activeVoice.characterDesc}",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Karakter Suara AI",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Text(
-                            text = "${activeVoice.label} • ${activeVoice.characterDesc}",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = MaterialTheme.colorScheme.secondaryContainer
+                        ) {
+                            Text(
+                                text = "${GeminiTtsCatalog.voices.size}",
+                                style = MonoBadgeStyle,
+                                color = MaterialTheme.colorScheme.secondary,
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                            )
+                        }
+                        Icon(
+                            imageVector = Icons.Rounded.ChevronRight,
+                            contentDescription = "Pilih karakter suara AI",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }
+            }
+
+            // Direct Add Speaker shortcut button
+            OutlinedButton(
+                onClick = onAddSpeaker,
+                shape = MaterialTheme.shapes.medium,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.6f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .testTag("add_speaker_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.PersonAdd,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = "Add Speaker (Buat Dialog)",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+        } else {
+            // Multi-Speaker editor section
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(
+                    modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Surface(
-                        shape = RoundedCornerShape(999.dp),
-                        color = MaterialTheme.colorScheme.secondaryContainer
-                    ) {
-                        Text(
-                            text = "${GeminiTtsCatalog.voices.size}",
-                            style = MonoBadgeStyle,
-                            color = MaterialTheme.colorScheme.secondary,
-                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
-                        )
-                    }
-                    Icon(
-                        imageVector = Icons.Rounded.ChevronRight,
-                        contentDescription = "Pilih karakter suara AI",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    Text(
+                        text = "Pembicara (${speakers.size}/${VoiceStudioViewModel.MAX_SPEAKERS})",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    AssistChip(
+                        onClick = onLoadSampleDialogue,
+                        label = {
+                            Text(
+                                text = "Contoh Dialog",
+                                style = MaterialTheme.typography.labelMedium,
+                                maxLines = 1
+                            )
+                        },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Rounded.Forum,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.secondary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        },
+                        colors = AssistChipDefaults.assistChipColors(
+                            containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f),
+                            labelColor = MaterialTheme.colorScheme.onSurface
+                        ),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.4f)),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("load_sample_dialogue_chip")
                     )
                 }
+
+                speakers.forEachIndexed { index, speaker ->
+                    val speakerVoice = remember(speaker.voiceId) {
+                        GeminiTtsCatalog.findVoice(speaker.voiceId)
+                    }
+                    SpeakerConfigCard(
+                        index = index,
+                        speaker = speaker,
+                        voice = speakerVoice,
+                        canRemove = speakers.size > 1,
+                        onNameChange = { onSpeakerNameChange(speaker.id, it) },
+                        onOpenVoicePicker = { onOpenSpeakerVoicePicker(speaker.id) },
+                        onInsertCue = { onInsertSpeakerCue(speaker.name) },
+                        onRemove = { onRemoveSpeaker(speaker.id) }
+                    )
+                }
+
+                OutlinedButton(
+                    onClick = onAddSpeaker,
+                    enabled = speakers.size < VoiceStudioViewModel.MAX_SPEAKERS,
+                    shape = MaterialTheme.shapes.medium,
+                    border = BorderStroke(
+                        1.dp,
+                        if (speakers.size < VoiceStudioViewModel.MAX_SPEAKERS) {
+                            MaterialTheme.colorScheme.primary.copy(alpha = 0.7f)
+                        } else {
+                            MaterialTheme.colorScheme.outlineVariant
+                        }
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("add_speaker_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.PersonAdd,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = if (speakers.size < VoiceStudioViewModel.MAX_SPEAKERS) {
+                            "Add Speaker (${speakers.size}/${VoiceStudioViewModel.MAX_SPEAKERS})"
+                        } else {
+                            "Maksimal ${VoiceStudioViewModel.MAX_SPEAKERS} Pembicara"
+                        },
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                }
+
+                Text(
+                    text = "2 pembicara memakai dialog native cepat • 3–6 pembicara digabung otomatis jadi 1 WAV (format Nama: teks).",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
         }
 
@@ -333,8 +504,206 @@ fun GeminiTtsPanel(
 }
 
 @Composable
+private fun SpeakerModeTab(
+    selected: Boolean,
+    label: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    onClick: () -> Unit,
+    testTag: String,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
+        border = if (selected) BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)) else null,
+        modifier = modifier
+            .heightIn(min = 48.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(onClick = onClick)
+            .testTag(testTag)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(16.dp)
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge,
+                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+private fun SpeakerConfigCard(
+    index: Int,
+    speaker: SpeakerConfig,
+    voice: GeminiVoiceOption,
+    canRemove: Boolean,
+    onNameChange: (String) -> Unit,
+    onOpenVoicePicker: () -> Unit,
+    onInsertCue: () -> Unit,
+    onRemove: () -> Unit
+) {
+    val badgeColor = if (index % 2 == 0) {
+        MaterialTheme.colorScheme.primaryContainer
+    } else {
+        MaterialTheme.colorScheme.secondaryContainer
+    }
+    val badgeTextColor = if (index % 2 == 0) {
+        MaterialTheme.colorScheme.primary
+    } else {
+        MaterialTheme.colorScheme.secondary
+    }
+
+    Surface(
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("speaker_card_${speaker.id}")
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = badgeColor
+                ) {
+                    Text(
+                        text = "S${index + 1}",
+                        style = MonoBadgeStyle,
+                        color = badgeTextColor,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
+                    )
+                }
+
+                OutlinedTextField(
+                    value = speaker.name,
+                    onValueChange = onNameChange,
+                    label = { Text("Nama Pembicara") },
+                    singleLine = true,
+                    shape = MaterialTheme.shapes.small,
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = MaterialTheme.colorScheme.primary,
+                        unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
+                        focusedContainerColor = MaterialTheme.colorScheme.background,
+                        unfocusedContainerColor = MaterialTheme.colorScheme.background
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("speaker_name_input_${speaker.id}")
+                )
+
+                if (canRemove) {
+                    IconButton(
+                        onClick = onRemove,
+                        modifier = Modifier.testTag("remove_speaker_${speaker.id}")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.DeleteOutline,
+                            contentDescription = "Hapus ${speaker.name.ifBlank { "pembicara" }}",
+                            tint = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.background,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable(onClick = onOpenVoicePicker)
+                        .testTag("speaker_voice_button_${speaker.id}")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            modifier = Modifier.weight(1f),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.AutoAwesome,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = "${voice.label} • ${voice.genderTag}",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Icon(
+                            imageVector = Icons.Rounded.ChevronRight,
+                            contentDescription = "Pilih suara untuk ${speaker.name.ifBlank { "pembicara" }}",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+
+                AssistChip(
+                    onClick = onInsertCue,
+                    label = {
+                        Text(
+                            text = "+ Baris",
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1
+                        )
+                    },
+                    colors = AssistChipDefaults.assistChipColors(
+                        containerColor = MaterialTheme.colorScheme.background,
+                        labelColor = MaterialTheme.colorScheme.secondary
+                    ),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.5f)),
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("insert_speaker_cue_${speaker.id}")
+                )
+            }
+        }
+    }
+}
+
+@Composable
 fun GeminiVoicePickerSheetContent(
     selectedVoiceId: String,
+    targetSpeakerName: String? = null,
     onSelectVoice: (GeminiVoiceOption) -> Unit
 ) {
     var query by remember { mutableStateOf("") }
@@ -360,7 +729,11 @@ fun GeminiVoicePickerSheetContent(
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         Text(
-            text = "Pilih Karakter Suara AI (${GeminiTtsCatalog.voices.size})",
+            text = if (!targetSpeakerName.isNullOrBlank()) {
+                "Pilih Suara: $targetSpeakerName"
+            } else {
+                "Pilih Karakter Suara AI (${GeminiTtsCatalog.voices.size})"
+            },
             style = MaterialTheme.typography.titleLarge,
             color = MaterialTheme.colorScheme.onSurface
         )

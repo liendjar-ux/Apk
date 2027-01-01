@@ -9,9 +9,11 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.ai.GeminiExpressionPreset
+import com.example.ai.GeminiTtsCatalog
 import com.example.ai.GeminiTtsResult
 import com.example.ai.GeminiTtsService
 import com.example.ai.GeminiVoiceOption
+import com.example.ai.SpeakerConfig
 import com.example.audio.AudioPlayerManager
 import com.example.audio.LocalTtsInitState
 import com.example.audio.LocalTtsManager
@@ -108,6 +110,9 @@ data class StudioUiState(
     val geminiLanguageCode: String = "id-ID",
     val selectedExpression: GeminiExpressionPreset = GeminiExpressionPreset.NATURAL,
     val styleInstruction: String = "",
+    val isMultiSpeaker: Boolean = false,
+    val speakers: List<SpeakerConfig> = defaultSpeakers(),
+    val editingSpeakerId: String? = null,
     val showGeminiVoicePicker: Boolean = false,
     val showCloudPresetsSheet: Boolean = false,
     val showSavePresetDialog: Boolean = false,
@@ -286,12 +291,184 @@ class VoiceStudioViewModel(
     }
 
     fun setGeminiVoicePickerVisible(visible: Boolean) {
-        _uiState.update { it.copy(showGeminiVoicePicker = visible) }
+        _uiState.update {
+            it.copy(
+                showGeminiVoicePicker = visible,
+                editingSpeakerId = if (!visible) null else it.editingSpeakerId
+            )
+        }
+    }
+
+    fun openSpeakerVoicePicker(speakerId: String) {
+        _uiState.update {
+            it.copy(
+                editingSpeakerId = speakerId,
+                showGeminiVoicePicker = true
+            )
+        }
     }
 
     fun selectGeminiVoice(voice: GeminiVoiceOption) {
-        _uiState.update { it.copy(geminiVoiceId = voice.id, showGeminiVoicePicker = false) }
-        emitMessage("Karakter AI dipilih: ${voice.label} (${voice.characterDesc}).")
+        val editingId = _uiState.value.editingSpeakerId
+        if (editingId != null) {
+            var updatedSpeakerName = "Speaker"
+            _uiState.update { state ->
+                val updatedList = state.speakers.map { speaker ->
+                    if (speaker.id == editingId) {
+                        updatedSpeakerName = speaker.name.ifBlank { "Speaker" }
+                        speaker.copy(voiceId = voice.id)
+                    } else {
+                        speaker
+                    }
+                }
+                state.copy(
+                    speakers = updatedList,
+                    editingSpeakerId = null,
+                    showGeminiVoicePicker = false
+                )
+            }
+            emitMessage("Suara $updatedSpeakerName diubah ke ${voice.label}.")
+        } else {
+            _uiState.update {
+                it.copy(
+                    geminiVoiceId = voice.id,
+                    editingSpeakerId = null,
+                    showGeminiVoicePicker = false
+                )
+            }
+            emitMessage("Karakter AI dipilih: ${voice.label} (${voice.characterDesc}).")
+        }
+    }
+
+    fun setMultiSpeakerMode(enabled: Boolean) {
+        _uiState.update { state ->
+            val ensuredSpeakers = if (enabled && state.speakers.size < 2) {
+                defaultSpeakers(firstVoiceId = state.geminiVoiceId)
+            } else {
+                state.speakers
+            }
+            state.copy(
+                isMultiSpeaker = enabled,
+                speakers = ensuredSpeakers
+            )
+        }
+    }
+
+    fun addSpeaker() {
+        var addedMessage: String? = null
+        _uiState.update { state ->
+            if (!state.isMultiSpeaker) {
+                val baseSpeakers = if (state.speakers.size >= 2) {
+                    state.speakers
+                } else {
+                    defaultSpeakers(firstVoiceId = state.geminiVoiceId)
+                }
+                addedMessage = "Mode Multi-Speaker aktif (${baseSpeakers.size} pembicara)."
+                state.copy(
+                    isMultiSpeaker = true,
+                    speakers = baseSpeakers
+                )
+            } else if (state.speakers.size < MAX_SPEAKERS) {
+                val usedVoices = state.speakers.map { it.voiceId.lowercase() }.toSet()
+                val nextVoice = GeminiTtsCatalog.voices
+                    .firstOrNull { it.id.lowercase() !in usedVoices }
+                    ?.id ?: GeminiTtsCatalog.voices[state.speakers.size % GeminiTtsCatalog.voices.size].id
+                val nextIndex = state.speakers.size + 1
+                val newSpeaker = SpeakerConfig(
+                    id = "spk_${System.currentTimeMillis()}_$nextIndex",
+                    name = "Speaker $nextIndex",
+                    voiceId = nextVoice
+                )
+                addedMessage = "${newSpeaker.name} ditambahkan (${GeminiTtsCatalog.findVoice(nextVoice).label})."
+                state.copy(speakers = state.speakers + newSpeaker)
+            } else {
+                addedMessage = "Maksimal $MAX_SPEAKERS pembicara dalam satu dialog."
+                state
+            }
+        }
+        addedMessage?.let(::emitMessage)
+    }
+
+    fun removeSpeaker(speakerId: String) {
+        _uiState.update { state ->
+            val remaining = state.speakers.filterNot { it.id == speakerId }
+            if (remaining.size <= 1) {
+                val fallbackVoice = remaining.firstOrNull()?.voiceId ?: state.geminiVoiceId
+                state.copy(
+                    isMultiSpeaker = false,
+                    geminiVoiceId = fallbackVoice,
+                    speakers = defaultSpeakers(firstVoiceId = fallbackVoice),
+                    editingSpeakerId = if (state.editingSpeakerId == speakerId) null else state.editingSpeakerId
+                )
+            } else {
+                state.copy(
+                    speakers = remaining,
+                    editingSpeakerId = if (state.editingSpeakerId == speakerId) null else state.editingSpeakerId
+                )
+            }
+        }
+    }
+
+    fun updateSpeakerName(speakerId: String, rawName: String) {
+        val sanitized = rawName
+            .replace("\n", "")
+            .replace("\r", "")
+            .replace(":", "")
+            .take(32)
+        _uiState.update { state ->
+            state.copy(
+                speakers = state.speakers.map { speaker ->
+                    if (speaker.id == speakerId) speaker.copy(name = sanitized) else speaker
+                }
+            )
+        }
+    }
+
+    fun insertSpeakerCue(speakerName: String) {
+        val cleanName = speakerName.trim().ifBlank { "Speaker" }
+        _uiState.update { state ->
+            val current = state.scriptText
+            val updated = when {
+                current.isBlank() -> "$cleanName: "
+                current.endsWith("\n") -> "$current$cleanName: "
+                else -> "$current\n$cleanName: "
+            }
+            state.copy(scriptText = updated)
+        }
+    }
+
+    fun loadSampleDialogue() {
+        _uiState.update { state ->
+            val activeSpeakers = if (state.speakers.size >= 2) {
+                state.speakers
+            } else {
+                defaultSpeakers(firstVoiceId = state.geminiVoiceId)
+            }
+            val lines = listOf(
+                "[excited] Halo semuanya! Selamat datang di obrolan santai hari ini.",
+                "[laughs] Wah, seru banget akhirnya kita bisa ngumpul bareng di sini!",
+                "[smiling] Benar banget! [short pause] Topik kita kali ini pasti bikin penasaran.",
+                "Kalau gitu, langsung aja kita mulai dari cerita pertama!",
+                "[whispers] Jangan bilang siapa-siapa, tapi bagian akhirnya paling mengejutkan.",
+                "[excited] Siap! Yuk kita dengerin bareng-bareng!"
+            )
+            val script = if (activeSpeakers.size == 2) {
+                val s1 = activeSpeakers[0].name.trim().ifBlank { "Speaker 1" }
+                val s2 = activeSpeakers[1].name.trim().ifBlank { "Speaker 2" }
+                "$s1: ${lines[0]}\n$s2: ${lines[1]}\n$s1: ${lines[2]}\n$s2: ${lines[3]}"
+            } else {
+                activeSpeakers.mapIndexed { idx, speaker ->
+                    val name = speaker.name.trim().ifBlank { "Speaker ${idx + 1}" }
+                    "$name: ${lines[idx % lines.size]}"
+                }.joinToString("\n")
+            }
+            state.copy(
+                isMultiSpeaker = true,
+                speakers = activeSpeakers,
+                scriptText = script
+            )
+        }
+        emitMessage("Contoh dialog dimuat. Tekan Putar untuk mencoba!")
     }
 
     fun setGeminiLanguageCode(languageCode: String) {
@@ -493,14 +670,40 @@ class VoiceStudioViewModel(
         activeGeminiJob?.cancel()
         _uiState.update { it.copy(synthesisPhase = SynthesisPhase.SYNTHESIZING) }
 
+        val useMultiSpeaker = state.isMultiSpeaker && state.speakers.size >= 2
+        if (useMultiSpeaker) {
+            val validNames = state.speakers.map { it.name.trim() }.filter { it.isNotEmpty() }
+            if (validNames.size < 2) {
+                _uiState.update { it.copy(synthesisPhase = SynthesisPhase.IDLE) }
+                emitMessage("Isi nama minimal 2 pembicara terlebih dahulu.")
+                return
+            }
+            val distinctLower = validNames.map { it.lowercase() }.toSet()
+            if (distinctLower.size < validNames.size) {
+                _uiState.update { it.copy(synthesisPhase = SynthesisPhase.IDLE) }
+                emitMessage("Nama setiap pembicara harus berbeda.")
+                return
+            }
+        }
+
         activeGeminiJob = viewModelScope.launch {
-            val result = geminiTtsService.synthesize(
-                scriptText = text,
-                voiceName = state.geminiVoiceId,
-                languageCode = state.geminiLanguageCode,
-                styleInstruction = state.styleInstruction,
-                createOutputFile = repository::createOutputFile
-            )
+            val result = if (useMultiSpeaker) {
+                geminiTtsService.synthesizeMultiSpeaker(
+                    scriptText = text,
+                    speakers = state.speakers,
+                    languageCode = state.geminiLanguageCode,
+                    styleInstruction = state.styleInstruction,
+                    createOutputFile = repository::createOutputFile
+                )
+            } else {
+                geminiTtsService.synthesize(
+                    scriptText = text,
+                    voiceName = state.geminiVoiceId,
+                    languageCode = state.geminiLanguageCode,
+                    styleInstruction = state.styleInstruction,
+                    createOutputFile = repository::createOutputFile
+                )
+            }
             when (result) {
                 is GeminiTtsResult.Success -> {
                     val exprSuffix = if (state.selectedExpression != GeminiExpressionPreset.NATURAL) {
@@ -510,12 +713,18 @@ class VoiceStudioViewModel(
                     } else {
                         ""
                     }
+                    val baseVoiceLabel = if (useMultiSpeaker) {
+                        val names = state.speakers.joinToString("/") { it.name.trim().ifBlank { "S" } }
+                        "Multi ($names)".take(140)
+                    } else {
+                        state.geminiVoiceId
+                    }
                     val clip = TtsClipEntity(
                         text = text,
                         filePath = result.file.absolutePath,
                         fileName = result.file.name,
                         engineType = "GEMINI_AI",
-                        voiceLabel = "${state.geminiVoiceId}$exprSuffix (${state.geminiLanguageCode})",
+                        voiceLabel = "$baseVoiceLabel$exprSuffix (${state.geminiLanguageCode})",
                         speechRate = 1.0f,
                         pitch = 1.0f,
                         mimeType = result.mimeType,
@@ -922,6 +1131,16 @@ class VoiceStudioViewModel(
     }
 
     companion object {
+        const val MAX_SPEAKERS = 6
+
+        fun defaultSpeakers(firstVoiceId: String = "Kore"): List<SpeakerConfig> {
+            val secondVoiceId = if (firstVoiceId.equals("Puck", ignoreCase = true)) "Kore" else "Puck"
+            return listOf(
+                SpeakerConfig(id = "spk_1", name = "Speaker 1", voiceId = firstVoiceId.ifBlank { "Kore" }),
+                SpeakerConfig(id = "spk_2", name = "Speaker 2", voiceId = secondVoiceId)
+            )
+        }
+
         fun formatBytes(bytes: Long): String {
             return when {
                 bytes >= 1024 * 1024 -> String.format("%.1f MB", bytes / (1024f * 1024f))
@@ -942,3 +1161,6 @@ class VoiceStudioViewModel(
         }
     }
 }
+
+private fun defaultSpeakers(firstVoiceId: String = "Kore"): List<SpeakerConfig> =
+    VoiceStudioViewModel.defaultSpeakers(firstVoiceId)

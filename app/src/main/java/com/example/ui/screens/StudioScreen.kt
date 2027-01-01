@@ -163,6 +163,13 @@ fun StudioScreen(
     onSelectExpressionPreset: (GeminiExpressionPreset) -> Unit,
     onStyleInstructionChange: (String) -> Unit,
     onInsertExpressionTag: (String) -> Unit,
+    onMultiSpeakerModeChange: (Boolean) -> Unit,
+    onAddSpeaker: () -> Unit,
+    onRemoveSpeaker: (String) -> Unit,
+    onSpeakerNameChange: (String, String) -> Unit,
+    onOpenSpeakerVoicePicker: (String) -> Unit,
+    onInsertSpeakerCue: (String) -> Unit,
+    onLoadSampleDialogue: () -> Unit,
     cloudPresetsState: CloudPresetsUiState,
     onOpenCloudPresets: () -> Unit,
     onDismissCloudPresets: () -> Unit,
@@ -488,11 +495,20 @@ fun StudioScreen(
                                 selectedLanguageCode = state.geminiLanguageCode,
                                 selectedExpression = state.selectedExpression,
                                 styleInstruction = state.styleInstruction,
+                                isMultiSpeaker = state.isMultiSpeaker,
+                                speakers = state.speakers,
                                 onOpenVoicePicker = onOpenGeminiVoicePicker,
                                 onSelectLanguage = onSelectGeminiLanguage,
                                 onSelectExpression = onSelectExpressionPreset,
                                 onStyleInstructionChange = onStyleInstructionChange,
-                                onInsertTag = onInsertExpressionTag
+                                onInsertTag = onInsertExpressionTag,
+                                onMultiSpeakerModeChange = onMultiSpeakerModeChange,
+                                onAddSpeaker = onAddSpeaker,
+                                onRemoveSpeaker = onRemoveSpeaker,
+                                onSpeakerNameChange = onSpeakerNameChange,
+                                onOpenSpeakerVoicePicker = onOpenSpeakerVoicePicker,
+                                onInsertSpeakerCue = onInsertSpeakerCue,
+                                onLoadSampleDialogue = onLoadSampleDialogue
                             )
                         }
 
@@ -866,6 +882,9 @@ fun StudioScreen(
     }
 
     if (state.showGeminiVoicePicker) {
+        val editingSpeaker = remember(state.editingSpeakerId, state.speakers) {
+            state.editingSpeakerId?.let { id -> state.speakers.firstOrNull { it.id == id } }
+        }
         val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         ModalBottomSheet(
             onDismissRequest = onDismissGeminiVoicePicker,
@@ -874,7 +893,8 @@ fun StudioScreen(
             contentColor = MaterialTheme.colorScheme.onSurface
         ) {
             GeminiVoicePickerSheetContent(
-                selectedVoiceId = state.geminiVoiceId,
+                selectedVoiceId = editingSpeaker?.voiceId ?: state.geminiVoiceId,
+                targetSpeakerName = editingSpeaker?.name?.ifBlank { "Pembicara" },
                 onSelectVoice = onSelectGeminiVoice
             )
         }
