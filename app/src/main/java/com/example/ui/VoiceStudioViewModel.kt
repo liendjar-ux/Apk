@@ -43,6 +43,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -128,7 +129,7 @@ data class StudioUiState(
 
 class VoiceStudioViewModel(
     application: Application,
-    private val cloudRepository: CloudRepository,
+    private val cloudRepository: CloudRepository?,
     private val initialDisplayName: String
 ) : AndroidViewModel(application) {
     private val database = VoiceStudioDatabase.getInstance(application)
@@ -166,6 +167,7 @@ class VoiceStudioViewModel(
 
     private val _uiState = MutableStateFlow(
         StudioUiState(
+            engineMode = if (cloudRepository != null) TtsEngineMode.AI else TtsEngineMode.LOCAL,
             scriptText = "Halo! Ini adalah uji suara Bahasa Indonesia di VoiceStudio Lite untuk perangkat ARMv7.",
             serverConfig = serverConfigStore.load()
         )
@@ -184,31 +186,37 @@ class VoiceStudioViewModel(
             initialValue = emptyList()
         )
 
-    val cloudPresetsState: StateFlow<CloudPresetsUiState> = cloudRepository.observePresets()
-        .map<List<ScriptPresetDoc>, CloudPresetsUiState> { CloudPresetsUiState.Success(it) }
-        .catch { error ->
-            val firestoreError = generateSequence(error) { it.cause }
-                .filterIsInstance<FirebaseFirestoreException>()
-                .firstOrNull()
-            if (firestoreError == null && error is CancellationException) throw error
-            val rootError = firestoreError ?: error
-            emit(CloudPresetsUiState.Error(rootError.message ?: "Gagal memuat preset cloud."))
-        }
+    val cloudPresetsState: StateFlow<CloudPresetsUiState> = (
+        cloudRepository?.observePresets()
+            ?.map<List<ScriptPresetDoc>, CloudPresetsUiState> { CloudPresetsUiState.Success(it) }
+            ?.catch { error ->
+                val firestoreError = generateSequence(error) { it.cause }
+                    .filterIsInstance<FirebaseFirestoreException>()
+                    .firstOrNull()
+                if (firestoreError == null && error is CancellationException) throw error
+                val rootError = firestoreError ?: error
+                emit(CloudPresetsUiState.Error(rootError.message ?: "Gagal memuat preset cloud."))
+            }
+            ?: flowOf(CloudPresetsUiState.Success(emptyList()))
+        )
         .stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(5000L),
-            initialValue = CloudPresetsUiState.Loading
+            initialValue = if (cloudRepository != null) CloudPresetsUiState.Loading else CloudPresetsUiState.Success(emptyList())
         )
 
-    val cloudClipCount: StateFlow<Int> = cloudRepository.observeCloudClips()
-        .map { it.size }
-        .catch { error ->
-            val firestoreError = generateSequence(error) { it.cause }
-                .filterIsInstance<FirebaseFirestoreException>()
-                .firstOrNull()
-            if (firestoreError == null && error is CancellationException) throw error
-            emit(0)
-        }
+    val cloudClipCount: StateFlow<Int> = (
+        cloudRepository?.observeCloudClips()
+            ?.map { it.size }
+            ?.catch { error ->
+                val firestoreError = generateSequence(error) { it.cause }
+                    .filterIsInstance<FirebaseFirestoreException>()
+                    .firstOrNull()
+                if (firestoreError == null && error is CancellationException) throw error
+                emit(0)
+            }
+            ?: flowOf(0)
+        )
         .stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(5000L),
@@ -234,8 +242,10 @@ class VoiceStudioViewModel(
 
     init {
         refreshDiskUsage()
-        viewModelScope.launch {
-            cloudRepository.ensureUserProfile(displayName = initialDisplayName)
+        if (cloudRepository != null) {
+            viewModelScope.launch {
+                cloudRepository.ensureUserProfile(displayName = initialDisplayName)
+            }
         }
     }
 
@@ -521,9 +531,15 @@ class VoiceStudioViewModel(
             TtsEngineMode.CLONE -> state.serverConfig.refSampleName.ifBlank { "clone" }
             TtsEngineMode.SERVER -> state.serverConfig.voiceName.ifBlank { "default" }
         }
+        val cloud = cloudRepository
+        if (cloud == null) {
+            _uiState.update { it.copy(showSavePresetDialog = false) }
+            emitMessage("Cloud sync tidak aktif di build APK ini (google-services.json tidak ada).")
+            return
+        }
         _uiState.update { it.copy(showSavePresetDialog = false) }
         viewModelScope.launch {
-            val result = cloudRepository.savePreset(
+            val result = cloud.savePreset(
                 title = title,
                 scriptText = script,
                 engineMode = state.engineMode.name,
@@ -563,8 +579,9 @@ class VoiceStudioViewModel(
     }
 
     fun deleteCloudPreset(preset: ScriptPresetDoc) {
+        val cloud = cloudRepository ?: return
         viewModelScope.launch {
-            cloudRepository.deletePreset(preset.id)
+            cloud.deletePreset(preset.id)
                 .onSuccess { emitMessage("Preset \"${preset.title}\" dihapus dari Cloud.") }
                 .onFailure { err -> emitMessage(err.localizedMessage ?: "Gagal menghapus preset cloud.") }
         }
@@ -731,18 +748,7 @@ class VoiceStudioViewModel(
                         fileSizeBytes = result.sizeBytes
                     )
                     repository.insertClip(clip)
-                    viewModelScope.launch {
-                        cloudRepository.saveClipMetadata(
-                            text = clip.text,
-                            engineType = clip.engineType,
-                            voiceLabel = clip.voiceLabel,
-                            fileName = clip.fileName,
-                            mimeType = clip.mimeType,
-                            fileSizeBytes = clip.fileSizeBytes,
-                            speechRate = clip.speechRate,
-                            pitch = clip.pitch
-                        )
-                    }
+                    mirrorClipToCloud(clip)
                     refreshDiskUsage()
                     _uiState.update { it.copy(synthesisPhase = SynthesisPhase.IDLE) }
 
@@ -1106,8 +1112,9 @@ class VoiceStudioViewModel(
     }
 
     private fun mirrorClipToCloud(clip: TtsClipEntity) {
+        val cloud = cloudRepository ?: return
         viewModelScope.launch {
-            cloudRepository.saveClipMetadata(
+            cloud.saveClipMetadata(
                 text = clip.text,
                 engineType = clip.engineType,
                 voiceLabel = clip.voiceLabel,
@@ -1151,7 +1158,7 @@ class VoiceStudioViewModel(
 
         fun factory(
             application: Application,
-            cloudRepository: CloudRepository,
+            cloudRepository: CloudRepository?,
             displayName: String
         ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")

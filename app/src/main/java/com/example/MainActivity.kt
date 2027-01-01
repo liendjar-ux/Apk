@@ -58,6 +58,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.ai.configureAppCheck
 import com.example.data.TtsClipEntity
 import com.example.firebase.CloudRepository
+import com.example.firebase.isFirebaseInitialized
 import com.example.firebase.signOutFromGoogle
 import com.example.ui.StudioDestination
 import com.example.ui.VoiceStudioViewModel
@@ -90,35 +91,80 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun VoiceStudioRoot() {
-    var currentUser by remember { mutableStateOf<FirebaseUser?>(Firebase.auth.currentUser) }
+    val context = LocalContext.current
+    val application = context.applicationContext as Application
+    val firebaseReady = remember(context) { isFirebaseInitialized(context) }
+    var useOfflineMode by remember { mutableStateOf(false) }
 
-    DisposableEffect(Unit) {
-        val listener = FirebaseAuth.AuthStateListener { auth ->
-            currentUser = auth.currentUser
+    var currentUser by remember(firebaseReady) {
+        mutableStateOf<FirebaseUser?>(
+            if (firebaseReady) runCatching { Firebase.auth.currentUser }.getOrNull() else null
+        )
+    }
+
+    DisposableEffect(firebaseReady) {
+        if (!firebaseReady) {
+            onDispose { }
+        } else {
+            val auth = runCatching { Firebase.auth }.getOrNull()
+            if (auth == null) {
+                onDispose { }
+            } else {
+                val listener = FirebaseAuth.AuthStateListener { firebaseAuth ->
+                    currentUser = firebaseAuth.currentUser
+                }
+                auth.addAuthStateListener(listener)
+                onDispose { auth.removeAuthStateListener(listener) }
+            }
         }
-        Firebase.auth.addAuthStateListener(listener)
-        onDispose { Firebase.auth.removeAuthStateListener(listener) }
     }
 
     val user = currentUser
-    if (user == null) {
-        AuthScreen(
-            onAuthSuccess = { currentUser = Firebase.auth.currentUser }
-        )
-    } else {
-        val uid = user.uid
-        val context = LocalContext.current
-        val application = context.applicationContext as Application
-        val cloudRepository = remember(uid) { CloudRepository(application) }
-        val displayName = user.displayName ?: user.email?.substringBefore('@') ?: "Kreator VoiceStudio"
-        key(uid) {
-            val vm: VoiceStudioViewModel = viewModel(
-                key = uid,
-                factory = VoiceStudioViewModel.factory(application, cloudRepository, displayName)
-            )
-            VoiceStudioApp(
-                currentUser = user,
-                viewModel = vm
+    when {
+        user != null && firebaseReady -> {
+            val uid = user.uid
+            val cloudRepository = remember(uid) { CloudRepository(application) }
+            val displayName = user.displayName ?: user.email?.substringBefore('@') ?: "Kreator VoiceStudio"
+            key(uid) {
+                val vm: VoiceStudioViewModel = viewModel(
+                    key = uid,
+                    factory = VoiceStudioViewModel.factory(application, cloudRepository, displayName)
+                )
+                VoiceStudioApp(
+                    currentUser = user,
+                    viewModel = vm,
+                    onExitOfflineMode = null
+                )
+            }
+        }
+        useOfflineMode -> {
+            key("offline_local") {
+                val vm: VoiceStudioViewModel = viewModel(
+                    key = "offline_local",
+                    factory = VoiceStudioViewModel.factory(application, null, "Mode Lokal")
+                )
+                VoiceStudioApp(
+                    currentUser = null,
+                    viewModel = vm,
+                    onExitOfflineMode = { useOfflineMode = false }
+                )
+            }
+        }
+        else -> {
+            AuthScreen(
+                onAuthSuccess = {
+                    currentUser = if (firebaseReady) {
+                        runCatching { Firebase.auth.currentUser }.getOrNull()
+                    } else {
+                        null
+                    }
+                },
+                isFirebaseConfigured = firebaseReady,
+                onContinueOffline = if (!firebaseReady) {
+                    { useOfflineMode = true }
+                } else {
+                    null
+                }
             )
         }
     }
@@ -158,8 +204,9 @@ private val navItems = listOf(
 
 @Composable
 fun VoiceStudioApp(
-    currentUser: FirebaseUser,
-    viewModel: VoiceStudioViewModel
+    currentUser: FirebaseUser?,
+    viewModel: VoiceStudioViewModel,
+    onExitOfflineMode: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -387,13 +434,17 @@ fun VoiceStudioApp(
                                 ttsInitState = ttsInitState,
                                 voiceCount = voices.size,
                                 diskUsageBytes = state.diskUsageBytes,
-                                accountDisplayName = currentUser.displayName ?: currentUser.email ?: "Pengguna Google",
-                                accountUid = currentUser.uid,
+                                accountDisplayName = currentUser?.displayName ?: currentUser?.email ?: "Mode Lokal (Offline)",
+                                accountUid = currentUser?.uid ?: "offline-local",
                                 cloudPresetCount = (cloudPresetsState as? com.example.ui.CloudPresetsUiState.Success)?.presets?.size ?: 0,
                                 cloudClipCount = cloudClipCount,
                                 onSignOut = {
                                     viewModel.stopAllAudio()
-                                    signOutFromGoogle(credentialManager, scope)
+                                    if (currentUser != null) {
+                                        signOutFromGoogle(credentialManager, scope)
+                                    } else {
+                                        onExitOfflineMode?.invoke()
+                                    }
                                 },
                                 onBackToStudio = { viewModel.navigateTo(StudioDestination.STUDIO) },
                                 onSaveConfig = viewModel::saveServerConfig,
